@@ -1,8 +1,10 @@
+from accounts import track_http
 # FILE: modules/mail/mail_routes.py
 
 from flask import Blueprint, request, jsonify
 import requests as _req
 import os
+from model_config import GROQ_REASONING_MODEL
 
 mail_bp = Blueprint("mail", __name__)
 
@@ -45,21 +47,22 @@ def generate_email():
         if mode not in ("pitch", "draft"):
             return jsonify({"error": "mode must be 'pitch' or 'draft'"}), 400
 
-        from modules.mail.mail_prompts import build_pitch_prompt, build_draft_prompt
+        from modules.mail.mail_prompts import build_pitch_prompt, build_draft_prompt, verified_contacts
         prompt = build_pitch_prompt(body) if mode == "pitch" else build_draft_prompt(body)
 
         key = _groq_key()
         if not key:
             return jsonify({"error": "GROQ_API_KEY_1 not set"}), 500
 
-        res = _req.post(
+        res = track_http("Groq", "mail", _req.post,
             "https://api.groq.com/openai/v1/chat/completions",
             headers={"Authorization": f"Bearer {key}",
                      "Content-Type": "application/json"},
             json={
-                "model":       "llama-3.3-70b-versatile",
+                "model":       GROQ_REASONING_MODEL,
                 "messages":    [{"role": "user", "content": prompt}],
-                "max_tokens":  600,
+                "max_completion_tokens": 1280,
+                "reasoning_effort": "low",
                 "temperature": 0.5,
             },
             timeout=25,
@@ -71,6 +74,12 @@ def generate_email():
             return jsonify({"error": f"Groq error: HTTP {res.status_code}"}), 500
 
         text = res.json()["choices"][0]["message"]["content"].strip()
+        if mode == "pitch" and text:
+            from modules.mail.mail_prompts import grounded_pitch
+            text = grounded_pitch(text, body)
+        text = verified_contacts(text, body)
+        if not text:
+            return jsonify(error="Could not generate a usable draft. Please try again."), 502
         return jsonify({"email": text, "mode": mode})
 
     except Exception as e:
