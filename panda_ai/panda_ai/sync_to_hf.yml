@@ -1,4 +1,4 @@
-name: Sync Panda AI V8.6 to Hugging Face
+name: Panda AI V9 Sync (review pending)
 
 on:
   push:
@@ -9,6 +9,8 @@ on:
 
 jobs:
   sync:
+    # Intentionally disabled until deployment security review and explicit approval.
+    if: ${{ false }}
     runs-on: ubuntu-latest
 
     steps:
@@ -29,10 +31,13 @@ jobs:
           # Clone HF Space
           git clone https://Upendrasai:${HF_TOKEN}@huggingface.co/spaces/Upendrasai/Panda-AI-Official hf_space
 
-          # Clear old files (preserve .git)
-          cd hf_space
-          find . -mindepth 1 -not -path './.git*' -delete
-          cd ..
+          # Never delete existing remote files as part of a sync.
+          # Runtime data must not be committed. Refuse a destination containing it.
+          if find hf_space -path 'hf_space/.git' -prune -o \
+            \( -name '.env' -o -name '.env.*' -o -name '*.key' -o -name '*.pem' -o -name '*.p12' -o -name '*.pfx' -o -name '*.sqlite3' -o -name '*.sqlite3-*' -o -name 'memory.json' -o -name 'tasks.json' -o -name 'user_memories' -o -name 'user_pads' -o -name 'uploads' \) -print -quit | grep -q .; then
+            echo "Private runtime artifacts detected. Sync refused; no files deleted."
+            exit 1
+          fi
 
           # Smart path detection
           echo "=== Repo structure ==="
@@ -51,13 +56,14 @@ jobs:
           fi
 
           # ── Backend files (REQUIRED) ──
-          REQUIRED_FILES="app.py search_tool.py file_processor.py memory.py media_generator.py user_profile.py requirements.txt Dockerfile maps_handler.py charts_handler.py canvas_handler.py orator_handler.py"
+          REQUIRED_FILES="app.py accounts.py model_config.py image_evidence.py visual_requests.py search_tool.py file_processor.py memory.py media_generator.py user_profile.py requirements.txt Dockerfile .dockerignore maps_handler.py charts_handler.py canvas_handler.py orator_handler.py"
           for f in $REQUIRED_FILES; do
             if [ -f "$SOURCE/$f" ]; then
               cp "$SOURCE/$f" hf_space/
               echo "✅ $f"
             else
-              echo "⚠️  Missing: $f (check repo)"
+              echo "Required source missing: $f"
+              exit 1
             fi
           done
 
@@ -67,46 +73,17 @@ jobs:
               cp "$SOURCE/$f" hf_space/
               echo "✅ $f"
             else
-              echo "⚠️  Missing frontend: $f"
+              echo "Required frontend missing: $f"
+              exit 1
             fi
           done
 
           # ── V8.5 Canvas static assets ──
           mkdir -p hf_space/static/js/
-          cp "$SOURCE/static/js/canvas.js" hf_space/static/js/ 2>/dev/null || true
+          cp "$SOURCE/static/js/canvas.js" hf_space/static/js/ || exit 1
           echo "✅ static/js/canvas.js (Canvas Drawing Board)"
 
-          # ── memory.json — 3-way safe handling ──
-          if [ -f "$SOURCE/memory.json" ]; then
-            cp "$SOURCE/memory.json" hf_space/memory.json
-            echo "✅ memory.json (from repo)"
-          elif [ -f "hf_space/memory.json" ]; then
-            echo "ℹ️  memory.json preserved (HF live data)"
-          else
-            cat > hf_space/memory.json << 'MEMEOF'
-          {
-            "name": "Upendrasai",
-            "education": "Final-year MCA student, B.Sc Computer Science graduate",
-            "role": "MCA Student and Developer",
-            "job_target": "Java Developer or Full-Stack Developer",
-            "location_preference": "Hyderabad or Bangalore",
-            "skills": "Java, Python, Flask, Full-Stack Development",
-            "project": "Panda AI V8.6 Studio — Multi-Widget Engine",
-            "modules": "Maps (Leaflet), Charts (Chart.js), Canvas Drawing, Panda Orator (Groq AI Speech/Essay Engine)",
-            "srh_2026_fact": "T. Natarajan is NOT in SRH squad for IPL 2026",
-            "ipl_note": "Always verify IPL 2026 squad from live search"
-          }
-          MEMEOF
-            echo "✅ memory.json created (default)"
-          fi
-
-          # ── tasks.json — never overwrite live data ──
-          if [ ! -f "hf_space/tasks.json" ]; then
-            echo "[]" > hf_space/tasks.json
-            echo "✅ tasks.json created (empty)"
-          else
-            echo "ℹ️  tasks.json preserved"
-          fi
+          # Do not copy or seed local memory, reminders, credentials, databases, or uploads.
 
           # ── README ──
           for readme in readme.md README.md Readme.md; do
@@ -117,12 +94,19 @@ jobs:
             fi
           done
 
-          # ── Module routes (V8.4 tools) ──
-          echo "=== Syncing V8.4 Modules ==="
-          if [ -d "$SOURCE/modules" ]; then
-            cp -r "$SOURCE/modules" hf_space/
-            echo "✅ modules/ (recursively copied)"
-          fi
+          # README-linked documentation assets; no runtime data.
+          [ -f "$SOURCE/docs/panda-ai-banner.svg" ] || { echo "README banner missing"; exit 1; }
+          [ -f "$SOURCE/RELEASE_READINESS.md" ] || { echo "Release checklist missing"; exit 1; }
+          mkdir -p hf_space/docs
+          cp "$SOURCE/docs/panda-ai-banner.svg" hf_space/docs/
+          cp "$SOURCE/RELEASE_READINESS.md" hf_space/
+
+          # Copy only known application module source files, not runtime artifacts.
+          for f in modules/mail/mail_prompts.py modules/mail/mail_routes.py modules/pad/pad_routes.py modules/study/study_routes.py; do
+            [ -f "$SOURCE/$f" ] || { echo "Module source missing: $f"; exit 1; }
+            mkdir -p "hf_space/$(dirname "$f")"
+            cp "$SOURCE/$f" "hf_space/$f"
+          done
 
           # ── Fail-safe checks ──
           echo ""
@@ -139,14 +123,14 @@ jobs:
 
           # ── Commit and push ──
           cd hf_space
-          git add -A
+          git add -- $REQUIRED_FILES index.html script.js static/js/canvas.js README.md docs/panda-ai-banner.svg RELEASE_READINESS.md modules/mail/mail_prompts.py modules/mail/mail_routes.py modules/pad/pad_routes.py modules/study/study_routes.py
           CHANGED=$(git diff --staged --stat)
           if [ -z "$CHANGED" ]; then
             echo "ℹ️  No changes to sync."
           else
             echo "Changes:"
             echo "$CHANGED"
-            git commit -m "V8.6: Integration of Panda Orator Module & Core AI Speech Engine [$(git -C .. rev-parse --short HEAD)]"
+            git commit -m "V9: Reviewed application source update [$(git -C .. rev-parse --short HEAD)]"
             git push https://Upendrasai:${HF_TOKEN}@huggingface.co/spaces/Upendrasai/Panda-AI-Official main
             echo "✅ Push successful!"
           fi

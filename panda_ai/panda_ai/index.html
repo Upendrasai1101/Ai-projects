@@ -223,6 +223,8 @@
     #file-preview.show{display:flex;}
     .file-tag{background:rgba(74,158,107,0.10);border:1px solid rgba(74,158,107,0.22);border-radius:6px;padding:2px 8px;display:flex;align-items:center;gap:4px;}
     .file-tag-remove{cursor:pointer;color:var(--muted);}
+    .search-options{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:6px;font-size:12px;color:var(--muted);}
+    .search-options select{font:inherit;font-weight:700;color:var(--text);background:var(--input-bg);border:1px solid var(--border);border-radius:8px;padding:5px;cursor:pointer;}
     .input-wrap{background:var(--input-bg);border:1.5px solid var(--border);border-radius:20px;padding:9px 10px;display:flex;align-items:flex-end;gap:8px;transition:all .22s;box-shadow:0 2px 12px rgba(0,0,0,0.05);}
     .input-wrap:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px rgba(74,158,107,0.08);}
     #upload-btn{width:34px;height:34px;border-radius:50%;border:1px solid var(--border);background:var(--input-bg);color:var(--muted);font-size:16px;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:all .2s;flex-shrink:0;}
@@ -422,6 +424,171 @@
         min-height:220px;
       }
     }
+  
+    /* B6 entry and account experience */
+    #account-dialog{margin:auto;width:min(430px,calc(100% - 32px));max-height:calc(100dvh - 32px);overflow:auto;padding:28px;border-radius:22px;border:1px solid var(--border);background:var(--card);color:var(--text);box-shadow:0 24px 72px rgba(0,0,0,.28);}
+    #account-dialog::backdrop{background:rgba(12,19,15,.72);backdrop-filter:blur(5px);}
+    #account-dialog [hidden]{display:none!important;}
+    .account-heading{text-align:center;display:grid;justify-items:center;gap:9px;margin-bottom:18px;}
+    .account-brand-icon{width:60px;height:60px;border-radius:50%;display:grid;place-items:center;font-size:34px;background:rgba(74,158,107,.12);}
+    .account-heading h2{font-family:'Comfortaa',cursive;font-size:24px;line-height:1.3;}
+    .account-muted{font-size:12px;line-height:1.5;color:var(--text);opacity:.72;}
+    .account-action{width:100%;border:1px solid var(--border);border-radius:11px;padding:11px 14px;font:700 14px 'Quicksand',sans-serif;color:var(--text);background:var(--input-bg);cursor:pointer;}
+    .account-primary{background:#337c50;color:#fff;border-color:#337c50;}
+    .account-action:hover{filter:brightness(1.08);}.account-action:disabled{opacity:.55;cursor:not-allowed;}
+    .account-actions{display:grid;gap:8px;}
+    .account-divider{display:flex;align-items:center;gap:10px;margin:16px 0;font-size:12px;color:var(--text);opacity:.65;}
+    .account-divider::before,.account-divider::after{content:'';height:1px;background:var(--border);flex:1;}
+    .account-modes{display:grid;grid-template-columns:1fr 1fr;padding:4px;background:var(--bg);border-radius:12px;gap:4px;margin-bottom:16px;}
+    .account-mode{padding:9px;border:1px solid transparent;border-radius:9px;background:transparent;color:var(--text);font:700 13px 'Quicksand',sans-serif;cursor:pointer;}
+    .account-mode[aria-pressed="true"]{border-color:var(--border);background:var(--card);box-shadow:0 2px 8px rgba(0,0,0,.07);}
+    #account-form{display:grid;gap:12px;}
+    #account-form label{font-weight:700;font-size:13px;display:grid;gap:6px;}
+    #account-form input{width:100%;padding:11px 12px;border:1px solid var(--border);border-radius:10px;background:var(--input-bg);color:var(--text);font:14px 'Quicksand',sans-serif;}
+    #account-form input:focus,.account-action:focus-visible,.account-mode:focus-visible{outline:2px solid var(--accent);outline-offset:2px;}
+    #account-message{font-size:13px;line-height:1.45;color:#b5473b;margin:10px 0;}
+    [data-theme="dark"] #account-message{color:#fca5a5;}
+    #account-message:empty{display:none;} #account-close{margin-top:12px;}
+    .account-check{display:flex;align-items:center;gap:9px;font-size:14px;margin:12px 0;}
+    #account-controls{display:grid;gap:10px;}
+
+  
+    #admin-btn[hidden],#account-btn[hidden]{display:none!important;}
+    #admin-container{display:none;flex:1;overflow:auto;padding:clamp(14px,3vw,30px);flex-direction:column;gap:20px;}
+    .admin-heading{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;}
+    .admin-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;}
+    .admin-card,.admin-section{background:var(--card);border:1px solid var(--border);border-radius:15px;padding:16px;}
+    .admin-card strong{font-size:27px;display:block;margin-top:7px;color:var(--accent);}
+    .admin-section h3{margin-bottom:10px;}.admin-scroll{overflow:auto;}
+    .admin-table{border-collapse:collapse;width:100%;font-size:13px;text-align:left;}
+    .admin-table th,.admin-table td{padding:10px;border-bottom:1px solid var(--border);white-space:nowrap;}
+    .admin-table th{color:var(--text);opacity:.8;}.admin-inline-button{border:1px solid var(--border);border-radius:8px;padding:8px 12px;background:var(--input-bg);color:var(--text);font:700 12px 'Quicksand',sans-serif;cursor:pointer;}
+    .admin-inline-button:disabled{opacity:.5;cursor:not-allowed;}
+    .feedback-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:7px;}
+    .feedback-actions button[aria-pressed="true"]{border-color:var(--accent);background:rgba(74,158,107,.15);}
+
+  
+  /* V9 visual system — existing controls, consistent visual language */
+  :root{
+    --bg:#f8f9f5;--card:#ffffff;--black:#172e25;--text:#263b31;--muted:#627369;--border:#dce5dc;
+    --accent:#317655;--user-bg:#e5eee7;--user-text:#1e392b;--topbar-bg:#f8f9f5;--input-bg:#ffffff;
+    --footer-bg:#f8f9f5;--sidebar-w:270px;--sidebar-bg:#152e24;--sidebar-text:#e7eee9;--sidebar-muted:#a1b8aa;
+    --sidebar-border:#355043;--glass-bg:#fff;--glass-border:#dce5dc;--glass-shadow:0 5px 20px rgba(35,68,48,.055);
+    --glass-shadow-h:0 9px 26px rgba(35,68,48,.10);--glass-blur:none;--radius:18px;
+  }
+  [data-theme="dark"]{
+    --bg:#13201a;--card:#1b2b23;--black:#edf5ee;--text:#e0ebe2;--muted:#a5baab;--border:#354a3d;
+    --accent:#8ad1a7;--user-bg:#304638;--user-text:#f0f8f1;--topbar-bg:#13201a;--input-bg:#1b2b23;--footer-bg:#13201a;
+    --sidebar-bg:#102119;--sidebar-border:#2c4435;--sidebar-muted:#a7bdae;--glass-bg:#1b2b23;--glass-border:#354a3d;
+    --glass-shadow:0 5px 20px rgba(0,0,0,.13);--glass-shadow-h:0 9px 26px rgba(0,0,0,.22);
+  }
+  body{font-family:Inter,Segoe UI,system-ui,sans-serif;height:100vh;height:100dvh;line-height:1.45;}
+  body::before,.bg-leaves{display:none!important;}
+  button,input,select,textarea{font-family:inherit!important;}
+  button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--accent);outline-offset:3px;}
+  button:not(:disabled){cursor:pointer;}
+  #sidebar{background:var(--sidebar-bg);box-shadow:none;border-right:1px solid var(--sidebar-border);overflow-y:auto;overscroll-behavior:contain;padding:9px 4px 0;}
+  .sidebar-header{padding:15px 15px 19px;border-bottom:0;gap:11px;}
+  .panda-icon{width:39px;height:39px;font-size:24px;border-radius:14px;background:#e6f0e7;box-shadow:none;animation:none;}
+  .brand h1{font:700 20px/1.1 Inter,Segoe UI,system-ui,sans-serif;letter-spacing:-.7px;}
+  .brand p{color:#a1b8aa;letter-spacing:.7px;font-size:10px;font-weight:600;}
+  #sidebar .sb-btn{margin:2px 10px;padding:9px 12px;min-height:38px;background:transparent!important;border:1px solid transparent!important;color:var(--sidebar-text)!important;border-radius:8px;box-shadow:none;font-size:13px;font-weight:550;flex-shrink:0;}
+  #sidebar .sb-btn[hidden]{display:none!important;}
+  #sidebar .sb-btn:hover,#sidebar .sb-btn.active{background:#29483a!important;border-color:#3d614c!important;transform:none;}
+  #sidebar #new-chat-btn{margin:3px 10px 12px;padding:11px 13px;background:#dcebe0!important;color:#173a28!important;font-weight:700;justify-content:center;}
+  #sidebar #new-chat-btn:hover{background:#eff7ef!important;}
+  #sidebar-close{display:none;margin-left:auto;border:1px solid var(--sidebar-border);color:var(--sidebar-text);background:transparent;border-radius:8px;width:34px;height:34px;font-size:23px;flex-shrink:0;}
+  #sidebar .workspace-nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px;margin:0 10px 5px;flex-shrink:0;}
+  #sidebar .workspace-nav .sb-btn{margin:0;padding:8px 7px;min-width:0;font-size:12px;min-height:35px;white-space:normal;line-height:1.3;}
+  #sidebar::-webkit-scrollbar,#chat-box::-webkit-scrollbar{width:5px;}
+  #sidebar::-webkit-scrollbar-thumb{background:#476653;border-radius:6px;}
+  #chat-box::-webkit-scrollbar-thumb{background:var(--border);border-radius:6px;}
+  #sidebar::-webkit-scrollbar-track,#chat-box::-webkit-scrollbar-track{background:transparent;}
+
+  #sidebar #account-btn{margin-top:9px;border-color:var(--sidebar-border)!important;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .sidebar-section-label{font-size:10px;font-weight:650;letter-spacing:.65px;padding:12px 14px 5px;flex-shrink:0;}
+  #chat-search{font-size:12px;padding:9px 10px!important;border-color:var(--sidebar-border)!important;flex-shrink:0;}
+  #chat-search::placeholder{color:var(--sidebar-muted);}
+  #chat-list{min-height:100px;flex:1 0 100px;padding:5px 10px;}
+  .chat-item{padding:9px;border-radius:8px;}
+  .chat-item-title{color:var(--sidebar-text);font-size:12px;font-weight:500;}
+  .chat-item-time{font-size:10px;}
+  .chat-item-del:focus-visible,.chat-item:focus-within .chat-item-del{opacity:1;}
+  .sidebar-footer{padding:11px 15px;font-size:10px;flex-shrink:0;color:var(--sidebar-muted);}
+  .sidebar-footer a{color:#a8d9bb;}
+  #main{min-width:0;background:var(--bg);}
+  #topbar{height:61px;min-height:61px;padding:0 clamp(12px,3vw,32px);backdrop-filter:none;box-shadow:none;background:var(--topbar-bg);border-bottom:1px solid var(--border);}
+  #topbar-title{font-size:14px;font-weight:650;letter-spacing:-.12px;}
+  .topbar-right{gap:7px;}
+  .topbar-btn{width:36px;height:36px;border-radius:10px;background:var(--card);}
+  #lang-select{height:36px;max-width:120px;font-size:12px;padding:5px 9px;border-radius:9px;}
+  #topbar .status{display:none;}
+  #chat-container{min-height:0;overflow:hidden!important;}
+  #chat-box{gap:22px!important;width:100%;max-width:1050px;margin:0 auto;padding:28px clamp(16px,4vw,52px) 20px!important;min-height:0;}
+  #welcome{flex:1;min-height:0;height:auto;justify-content:center;gap:14px;padding:20px 8px 26px;animation:welcomeReveal .5s var(--ease) both;}
+  @keyframes welcomeReveal{from{opacity:0;transform:translateY(9px)}to{opacity:1;transform:translateY(0)}}
+  .welcome-mark{height:110px;width:110px;display:grid;place-items:center;border-radius:38px;background:linear-gradient(145deg,#e3efe2,#c5dfcb);box-shadow:0 14px 24px rgba(42,96,62,.13);border:1px solid #d0e5d2;margin-bottom:5px;}
+  .welcome-mark .welcome-icon{display:block;font-size:66px;line-height:1;animation:pandaWelcome 5s ease-in-out infinite;}
+  #welcome h2{font:750 clamp(34px,5vw,51px)/1.1 Inter,Segoe UI,system-ui,sans-serif;letter-spacing:-2.1px;color:var(--black);}
+  #welcome .welcome-description{font-size:14px;max-width:440px;line-height:1.65;color:var(--muted);margin:0 0 8px;}
+  #weather-widget{min-width:0;max-width:100%;flex:0 0 auto;display:flex;align-items:center;text-align:left;gap:13px;padding:12px 17px;background:var(--card);border:1px solid var(--border);border-radius:15px;box-shadow:var(--glass-shadow);color:var(--text);}
+  #weather-widget::after{display:none;}.w-info{display:flex;flex-direction:column;gap:2px;}.w-emoji{font-size:32px!important;}.w-temp{font-size:22px!important;}.w-desc,.w-city{color:var(--muted)!important;line-height:1.35;}
+  .msg-row{max-width:100%;margin-right:auto;}.msg-row.user{margin-left:auto;margin-right:0;}
+  .msg-content{min-width:0;max-width:min(100%,760px);}.bubble{font-size:14px;overflow-wrap:anywhere;}
+  .bubble.ai{border-radius:5px 18px 18px 18px;background:var(--card);border:1px solid var(--border);box-shadow:0 3px 13px rgba(35,68,48,.035);}
+  .bubble.user{border-radius:18px 5px 18px 18px;box-shadow:none;}
+  .bubble pre{max-width:100%;overflow:auto;}
+  #chat-footer{background:var(--footer-bg);border:0;padding:8px clamp(14px,4vw,42px) 14px;backdrop-filter:none;flex-shrink:0;}
+  #chat-footer[hidden]{display:none!important;}
+  #chat-footer>div{max-width:850px;margin-left:auto;margin-right:auto;}
+  #chat-footer .search-options{display:flex;flex-wrap:wrap;gap:7px;align-items:center;margin-bottom:8px;}
+  #chat-footer .search-options select{height:34px;min-width:0;padding:5px 9px;background:var(--card);border:1px solid var(--border);color:var(--text);border-radius:8px;font-size:12px;font-weight:600;}
+  #chat-footer .search-options select[hidden]{display:none!important;}
+  .mode-description{font-size:11px;color:var(--muted);font-weight:400;margin-left:auto;}
+  .input-wrap{border:1px solid var(--border);border-radius:20px;padding:10px;gap:10px;align-items:flex-end;box-shadow:0 6px 26px rgba(35,68,48,.075);background:var(--input-bg);}
+  #user-input{min-width:0;font-size:15px;min-height:44px;line-height:1.5;padding:10px 2px;font-weight:400;}
+  #upload-btn{height:42px;width:42px;border:0;border-radius:12px;background:var(--bg);font-size:19px;}
+  #send-btn{height:42px;width:42px;border-radius:13px;background:#317655;color:#fff;font-size:24px;line-height:1;box-shadow:none;}
+  #send-btn:hover{background:#225b3e;transform:translateY(-1px);}
+  .footer-brand{padding-top:9px;font-size:11px;color:var(--muted);text-align:center;}
+  .modal{border-radius:20px;padding:24px;background:var(--card);box-shadow:0 22px 65px rgba(18,39,26,.23);}
+  .modal h3,.view-container h2{font-family:Inter,Segoe UI,system-ui,sans-serif!important;letter-spacing:-.45px;}
+  .modal-sub{font-size:12px;}.studio-tab{border-radius:10px;}.studio-output{background:var(--bg);border-color:var(--border);box-shadow:none;}
+  .btn-primary,.account-primary{background:#317655!important;color:#fff!important;border-color:#317655!important;}
+  #account-dialog{width:min(448px,calc(100% - 28px));padding:28px;border-radius:25px;background:var(--card);}
+  .account-brand-icon{width:66px;height:66px;border-radius:22px;background:#dcebe0;}.account-heading h2{font:740 24px/1.25 Inter,Segoe UI,system-ui,sans-serif;letter-spacing:-.65px;}
+  .account-action,.account-mode{border-radius:10px;min-height:42px;}.account-action#account-submit{background:#317655;color:white;border-color:#317655;}
+  #account-form input{border-radius:10px;min-height:43px;}
+  #admin-container{min-height:0;padding:24px clamp(16px,3vw,34px);gap:17px;overflow:auto;}
+  .admin-card,.admin-section{border-radius:15px;box-shadow:var(--glass-shadow);padding:18px;}
+  .admin-card strong{font-size:32px;font-variant-numeric:tabular-nums;letter-spacing:-1px;}.admin-table th{background:var(--bg);}
+  .admin-inline-button{min-height:33px;}.admin-table td,.admin-table th{padding:11px 12px;}
+  @media(max-width:850px){
+    #sidebar{position:fixed;left:0;top:0;bottom:0;height:100dvh;width:min(290px,86vw);min-width:0;transform:translateX(-105%);visibility:hidden;transition:transform .24s var(--ease),visibility .24s;z-index:100;box-shadow:0 12px 40px rgba(0,0,0,.25);}
+    #sidebar.open{transform:translateX(0);visibility:visible;display:flex;}
+    #sidebar-close{display:grid;place-items:center;}
+    #sidebar-toggle{display:grid;place-items:center;padding:8px;width:36px;height:36px;border-radius:9px;}
+    #topbar{padding:0 12px;}.topbar-right{gap:4px;}.topbar-btn{width:31px;height:31px;}#lang-select{height:31px;max-width:85px;font-size:10px;}
+    .mode-description{display:none;}.msg-row{gap:8px;}.msg-content{max-width:calc(100% - 38px);}
+  }
+  @media(max-height:610px){
+    #welcome{gap:8px;padding:10px 6px;}.welcome-mark{width:82px;height:82px;border-radius:27px;}.welcome-mark .welcome-icon{font-size:49px;}
+    #welcome h2{font-size:36px;}.welcome-description{margin-bottom:2px!important;}#weather-widget{padding:9px 14px;}
+  }
+  @media(max-width:480px){
+    #topbar{height:54px;min-height:54px;gap:4px;}.topbar-left{gap:3px;}.topbar-right{gap:3px;}
+    #topbar-title{font-size:12px;}.topbar-btn{width:27px;height:30px;font-size:13px;}#lang-select{max-width:65px;padding:2px;font-size:10px;}
+    #chat-box{padding:15px 12px!important;}.welcome-mark{width:88px;height:88px;border-radius:29px;}.welcome-mark .welcome-icon{font-size:52px;}
+    #welcome h2{font-size:37px;letter-spacing:-1.6px;}#welcome .welcome-description{font-size:13px;max-width:260px;}#welcome{padding-top:10px;gap:10px;}
+    #chat-footer{padding:7px 10px max(10px,env(safe-area-inset-bottom));}.input-wrap{padding:7px;gap:5px;border-radius:16px;}
+    #user-input{font-size:16px;min-height:40px;padding:8px 2px;}#upload-btn,#send-btn{height:38px;width:38px;}
+    .footer-brand{font-size:10px;padding:7px 4px 0;}#account-dialog{padding:20px;}.admin-grid{grid-template-columns:repeat(2,minmax(0,1fr));}
+    .admin-card{padding:12px;font-size:12px;}.admin-card strong{font-size:25px;}
+    #mail-container,#pad-container,#study-container{padding:14px!important;}
+    #mail-container input,#study-container input{min-width:0;}
+  }
+  @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important;scroll-behavior:auto!important;}}
+
   </style>
 
   <!-- V8.5: Leaflet.js for interactive maps (free, open-source, no API key needed) -->
@@ -459,7 +626,7 @@
 <div class="modal-overlay" id="studio-modal">
   <div class="modal" style="max-width:540px">
     <h3>🎬 Panda AI Studio</h3>
-    <p class="modal-sub">AI-powered media generation — image, video & audio in one place.</p>
+    <p class="modal-sub">Media Explorer — find existing images, videos and audio.</p>
 
     <!-- 3-tab selector -->
     <div class="studio-tabs">
@@ -475,37 +642,25 @@
     </div>
 
     <!-- Engine badge (swaps per tab) -->
-    <div id="engine-badge" class="engine-badge cf">⚡ Cloudflare Workers AI + Unsplash</div>
+    <div id="engine-badge" class="engine-badge cf">Unsplash photo search</div>
 
     <!-- Prompt -->
-    <input class="studio-prompt" id="studio-prompt" type="text" placeholder="Describe what you want to generate..."/>
+    <input class="studio-prompt" id="studio-prompt" type="text" placeholder="Describe the media you want to find..."/>
     <p id="studio-hint" style="font-size:11px;color:var(--muted);margin-bottom:12px">
-      💡 "a serene panda sitting in a bamboo forest at dawn, photorealistic 4K"
+      💡 "a serene panda sitting in a bamboo forest at dawn, nature photography"
     </p>
 
     <div class="studio-actions">
-      <button class="btn-primary" id="studio-gen-btn" onclick="generateStudioMedia()">✨ Generate</button>
+      <button class="btn-primary" id="studio-gen-btn" onclick="generateStudioMedia()">Search</button>
       <button class="btn-secondary" onclick="closeModal('studio-modal')">Close</button>
     </div>
 
     <!-- Glass Output Card -->
     <div class="studio-output" id="studio-output">
-      <div class="studio-status">Select a type, enter your prompt, and hit Generate!</div>
+      <div class="studio-status">Select a media type and enter a search query.</div>
     </div>
 
-    <p style="color:var(--muted);font-size:9px;margin-top:10px;text-align:center">
-      Panda AI V8 Studio · CF Workers AI · Pexels · CDN Audio Library · All media saved locally
-    </p>
-  </div>
-</div>
-
-<!-- Profile Overlay Modal (V8.3) -->
-<div class="modal-overlay" id="profile-overlay" style="display:none;position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.5);display:flex;align-items:center;justify-content:center;z-index:1000;">
-  <div class="modal" style="max-width:400px;background:var(--card);border-radius:18px;padding:28px;box-shadow:0 16px 48px rgba(0,0,0,0.2);">
-    <h3 style="font-family:'Comfortaa',cursive;font-size:24px;margin-bottom:12px;color:var(--black);">Welcome to Panda AI 🐼</h3>
-    <p style="color:var(--muted);font-size:13px;line-height:1.6;margin-bottom:18px;">First time here? Tell us your name so we can personalize your experience.</p>
-    <input type="text" id="profile-name-input" placeholder="Enter your name..." style="width:100%;padding:11px 14px;border:1.5px solid var(--border);border-radius:12px;background:var(--input-bg);color:var(--text);font-family:'Quicksand',sans-serif;font-size:14px;outline:none;margin-bottom:14px;transition:border-color .2s;" onclick="this.style.borderColor='var(--border)'"/>
-    <button onclick="saveUserProfile()" style="width:100%;padding:12px;border:none;border-radius:12px;background:var(--accent);color:#fff;font-family:'Quicksand',sans-serif;font-size:14px;font-weight:700;cursor:pointer;transition:all .2s;">Get Started</button>
+    <p style="color:var(--muted);font-size:9px;margin-top:10px;text-align:center">AI Creator: prompt-based generation is not currently available.</p>
   </div>
 </div>
 
@@ -646,17 +801,25 @@
 <div id="sidebar">
   <div class="sidebar-header">
     <div class="panda-icon">🐼</div>
-    <div class="brand"><h1>Panda AI</h1><p>V8 Studio</p></div>
+    <div class="brand"><h1>Panda AI</h1><p>V9</p></div>
+    <button type="button" id="sidebar-close" aria-label="Close sidebar">×</button>
   </div>
   <button class="sb-btn" id="new-chat-btn">＋ New Chat</button>
+  <nav class="workspace-nav" aria-label="Workspace tools">
   <button class="sb-btn" id="tasks-btn">🗓️ Tasks</button>
   <button class="sb-btn" id="studio-btn">🎬 AI Studio</button>
+  <button class="sb-btn" id="canvas-open-btn" onclick="openCanvas();document.getElementById('sidebar').classList.remove('open')" title="Open Drawing Board">🎨 Canvas</button>
   <button class="sb-btn tab-btn" id="mail-btn" data-view="mail-container" style="background:rgba(236,72,153,0.10);border-color:rgba(236,72,153,0.22);color:#f472b6;">✉️ Panda Mail</button>
   <button class="sb-btn tab-btn" id="pad-btn" data-view="pad-container" style="background:rgba(59,130,246,0.10);border-color:rgba(59,130,246,0.22);color:#60a5fa;">📝 Panda Pad</button>
   <button class="sb-btn tab-btn" id="study-btn" data-view="study-container" style="background:rgba(34,197,94,0.10);border-color:rgba(34,197,94,0.22);color:#4ade80;">🎓 Study Buddy</button>
   <button class="sb-btn" id="orator-btn" onclick="openModal('orator-modal')" style="background:rgba(249,115,22,0.10);border-color:rgba(249,115,22,0.22);color:#fb923c;">🎤 Panda Orator</button>
   <button class="sb-btn" id="about-btn" onclick="openModal('about-modal')" style="background:rgba(148,163,184,0.12);border-color:rgba(148,163,184,0.24);color:#cbd5e1;">ℹ️ About</button>
+  </nav>
+  <button class="sb-btn tab-btn" id="admin-btn" data-view="admin-container" hidden>Admin Dashboard</button>
+  <button class="sb-btn" id="account-btn" hidden>Sign in / Register</button>
+  <div id="account-usage" class="sidebar-section-label" aria-live="polite"></div>
   <div class="sidebar-section-label">Recent Chats</div>
+  <input id="chat-search" aria-label="Search chat titles" placeholder="Search chats" style="margin:4px 12px;padding:7px 9px;border:1px solid var(--sidebar-border);border-radius:8px;background:var(--sidebar-bg);color:var(--sidebar-text);min-width:0;">
   <div id="chat-list"><div class="no-chats">No chats yet 🐼<br>Start a new chat!</div></div>
   <div class="sidebar-footer">
     Built by <strong style="color:#999">Upendrasai Chaturvedula</strong><br>
@@ -668,7 +831,7 @@
 <div id="main">
   <div id="topbar">
     <div class="topbar-left">
-      <button id="sidebar-toggle">☰</button>
+      <button id="sidebar-toggle" aria-label="Toggle sidebar" aria-expanded="false" aria-controls="sidebar">☰</button>
       <span id="topbar-title">New Chat</span>
     </div>
     <div class="topbar-right">
@@ -687,6 +850,14 @@
     </div>
   </div>
   <div id="status-bar"></div>
+  <section id="admin-container" class="view-container" aria-labelledby="admin-heading">
+    <div class="admin-heading"><h2 id="admin-heading">Admin Dashboard</h2><button class="admin-inline-button" id="admin-refresh">Refresh</button></div>
+    <p id="admin-message" role="status" aria-live="polite"></p>
+    <div class="admin-grid" id="admin-stats"></div>
+    <section class="admin-section"><h3>Tracked provider requests</h3><p class="account-muted">HTTP outcomes, not billable credits or answer quality. Data collected since analytics was enabled.</p><div id="admin-providers" class="admin-scroll"></div></section>
+    <section class="admin-section"><h3>Response feedback this month</h3><div id="admin-feedback"></div></section>
+    <section class="admin-section"><h3>User accounts</h3><div id="admin-users" class="admin-scroll"></div></section>
+  </section>
   
   <!-- Mail Tool Container -->
   <div id="mail-container" class="view-container" style="display:none;flex:1;overflow-y:auto;padding:24px;flex-direction:column;gap:20px">
@@ -897,41 +1068,79 @@
   <div id="chat-container" class="view-container" style="flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:20px;">
     <div id="chat-box" style="flex:1;overflow-y:auto;padding:24px 24px 16px;display:flex;flex-direction:column;gap:20px;scroll-behavior:smooth">
     <div id="welcome">
-      <div class="welcome-icon">🐼</div>
+      <div class="welcome-mark" aria-hidden="true"><span class="welcome-icon">🐼</span></div>
       <h2 id="hero-title">Panda AI</h2>
-      <div id="weather-widget" onclick="loadWeather()" title="Click to refresh">
-        <div class="w-emoji" id="w-emoji">🌡️</div>
-        <div class="w-info">
-          <div class="w-temp" id="w-temp">--°C</div>
-          <div class="w-desc" id="w-desc">Loading weather...</div>
-          <div class="w-city" id="w-city">📍 Detecting location...</div>
-        </div>
-      </div>
-      <div class="chips">
-        <div class="chip" onclick="quickSend(this)">Today's IPL score 🏏</div>
-        <div class="chip" onclick="quickSend(this)">Write Python code 🐍</div>
-        <div class="chip" onclick="quickSend(this)">Latest India news 📰</div>
-        <div class="chip" onclick="quickSend(this)">Tell me a fun fact 🎯</div>
-      </div>
+      <p class="welcome-description">Ask a question, explore information, or upload a document.</p>
+      <button type="button" id="weather-widget" onclick="loadWeather()" title="Refresh weather">
+        <span class="w-emoji" id="w-emoji">⛅</span>
+        <span class="w-info">
+          <span class="w-temp" id="w-temp">--°C</span>
+          <span class="w-desc" id="w-desc">Loading weather...</span>
+          <span class="w-city" id="w-city">Detecting location...</span>
+        </span>
+      </button>
     </div>
     </div>
   </div>
-  <footer>
+  <footer id="chat-footer">
     <div id="file-preview"></div>
-    <div class="input-wrap">
-      <button id="upload-btn" title="Upload PDF, DOCX, Image, Audio, Video">📎</button>
-      <input type="file" id="file-input" multiple accept=".pdf,.docx,.xlsx,.xls,.pptx,.jpg,.jpeg,.png,.bmp,.mp3,.wav,.mp4,.avi,.mov"/>
-      <button id="media-img-btn" title="Generate Image" onclick="openStudio('image')">🖼️</button>
-      <button id="media-vid-btn" title="Generate Video" onclick="openStudio('video')">🎥</button>
-      <button id="media-aud-btn" title="Generate Audio" onclick="openStudio('audio')">🎵</button>
-      <button id="canvas-open-btn" onclick="openCanvas()" title="Open Drawing Board">🎨</button>
-      <textarea id="user-input" rows="1" placeholder="Ask Panda AI anything... 🐼" maxlength="4000"></textarea>
-      <button id="send-btn">➤</button>
+    <div class="search-options">
+      <select id="search-mode" aria-label="Search mode" onchange="document.getElementById('answer-mode').hidden=this.value!=='live';document.getElementById('mode-description').textContent=this.value==='live'?'Searches the web for this question.':'Uses chat context.'">
+        <option value="normal">Normal Search</option>
+        <option value="live">Live Search</option>
+      </select>
+      <select id="answer-mode" disabled aria-label="Live Search answer mode" hidden>
+        <option value="advanced">Advanced</option>
+      </select>
+      <select id="visual-mode" aria-label="Visual for next question" title="Applies to the next question only">
+        <option value="auto">Visuals on request</option>
+        <option value="text">Text only</option>
+        <option value="chart">Chart</option>
+        <option value="map">Map</option>
+      </select>
+      <span class="mode-description" id="mode-description">Uses chat context.</span>
     </div>
-    <div class="footer-hint">Enter · 📎 Files · 🖼️ Image · 🎥 Video · 🎵 Audio · 🎤 Voice · 🔊 TTS · 📰 News</div>
+    <div class="input-wrap">
+      <button id="upload-btn" title="Upload documents or images" aria-label="Upload documents or images">📎</button>
+      <input type="file" id="file-input" multiple accept=".pdf,.docx,.xlsx,.pptx,.jpg,.jpeg,.png,.bmp,.tiff"/>
+
+      <textarea id="user-input" rows="1" placeholder="Ask Panda AI anything…" aria-label="Your message" maxlength="4000"></textarea>
+      <button id="send-btn" aria-label="Send message" title="Send message">↑</button>
+    </div>
+
     <div class="footer-brand">Panda AI can make mistakes. Please verify important information.</div>
   </footer>
 </div>
+<dialog id="account-dialog" aria-labelledby="account-heading">
+  <div class="account-heading">
+    <div class="account-brand-icon" aria-hidden="true">🐼</div>
+    <h2 id="account-heading">Welcome to Panda AI</h2>
+    <p id="account-subtitle" class="account-muted">Choose how you want to get started.</p>
+  </div>
+  <p id="account-message" role="status" aria-live="polite"></p>
+  <div id="account-entry">
+    <button type="button" class="account-action account-primary" id="account-guest" autofocus>Continue as Guest</button>
+    <div class="account-divider">or use an account</div>
+    <div class="account-modes" role="group" aria-label="Account options">
+      <button type="button" class="account-mode" id="account-login-mode" aria-pressed="true">Sign in</button>
+      <button type="button" class="account-mode" id="account-register-mode" aria-pressed="false">Register</button>
+    </div>
+    <form id="account-form">
+      <label>Username <input id="account-name" name="username" autocomplete="username" required minlength="3" maxlength="32" placeholder="Your username"></label>
+      <label>Password <input id="account-password" name="password" type="password" autocomplete="current-password" required maxlength="128" placeholder="Your password"></label>
+      <label id="account-confirm-label" hidden>Confirm password <input id="account-confirm" type="password" autocomplete="new-password" maxlength="128" placeholder="Repeat password"></label>
+      <p id="account-register-hint" class="account-muted" hidden>Choose a password of at least 8 characters. Account conversations are saved on the server.</p>
+      <button class="account-action" id="account-submit" type="submit">Sign in</button>
+      <p id="account-entry-limits" class="account-muted" style="text-align:center"></p>
+    </form>
+  </div>
+  <div id="account-controls" hidden>
+    <label class="account-check"><input type="checkbox" id="account-memory"> Enable personalized memory</label>
+    <button class="account-action" type="button" id="account-clear-memory">Clear saved memory</button>
+    <button class="account-action" type="button" id="account-logout">Sign out</button>
+  </div>
+  <button type="button" class="account-action" id="account-close" hidden>Close</button>
+</dialog>
 <script src="script.js"></script>
 </body>
 </html>

@@ -1,94 +1,64 @@
-# FILE: canvas_handler.py
-# Flask Blueprint for canvas image storage.
-# Canvas drawing is 100% frontend in V8.5 (HTML5 Canvas + JS).
-# This file receives the exported Base64 PNG and holds it in memory.
-# V8.6 hook: pass stored Base64 to file_processor.extract_image() for AI vision.
-
-from flask import Blueprint, request, jsonify
+"""Temporary, owner-scoped canvas storage for local sessions."""
 import base64
-import os
+import binascii
+import io
+import re
+import threading
+from collections import OrderedDict
+from flask import Blueprint, request, jsonify
+from PIL import Image, UnidentifiedImageError
+from accounts import actor_id
 
-canvas_bp = Blueprint("canvas", __name__)
+canvas_bp = Blueprint('canvas', __name__)
+_canvas_store = OrderedDict()
+_lock = threading.RLock()
+_MAX_BYTES = 2 * 1024 * 1024
+_MAX_ITEMS = 16
 
-# In-memory store: session_id -> last canvas Base64 string
-# Intentionally not persisted. Cleared on server restart.
-_canvas_store = {}
+
+def _key(value):
+    if not isinstance(value, str) or not re.fullmatch(r'[\w-]{1,128}', value):
+        return None
+    return (actor_id(), value)
 
 
-@canvas_bp.route("/save", methods=["POST"])
+@canvas_bp.post('/save')
 def save_canvas():
-    """
-    POST /canvas/save
-
-    Receives Base64 PNG string from frontend after user clicks Send to AI.
-    Stores in memory keyed by session_id.
-
-    Request body:
-      {
-        "image":      "data:image/png;base64,iVBORw0KGgo...",
-        "session_id": "default"
-      }
-
-    Response:
-      {
-        "status":    "saved",
-        "message":   "Canvas received. AI vision analysis available in V8.6.",
-        "size_kb":   12
-      }
-    """
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify(error='Invalid canvas request.'), 400
+    key = _key(body.get('session_id', 'default'))
+    value = body.get('image', '')
+    if not key or not isinstance(value, str):
+        return jsonify(error='Invalid canvas request.'), 400
+    prefix = 'data:image/png;base64,'
+    if value.startswith(prefix):
+        value = value[len(prefix):]
+    if not value or len(value) > 4 * ((_MAX_BYTES + 2) // 3):
+        return jsonify(error='Canvas image is empty or too large.'), 400
     try:
-        body       = request.get_json(force=True)
-        image_b64  = body.get("image", "").strip()
-        session_id = body.get("session_id", "default")
-
-        if not image_b64:
-            return jsonify({"error": "image is required"}), 400
-
-        # Strip data URL prefix if present
-        # Format: "data:image/png;base64,<actual_base64>"
-        if "," in image_b64:
-            image_b64 = image_b64.split(",", 1)[1]
-
-        # Validate it is real base64
-        try:
-            decoded = base64.b64decode(image_b64)
-            size_kb = len(decoded) // 1024
-        except Exception:
-            return jsonify({"error": "Invalid base64 image data"}), 400
-
-        # Store in memory, overwrite previous for this session
-        _canvas_store[session_id] = image_b64
-        print(f"Canvas saved: session={session_id}, size={size_kb}KB")
-
-        return jsonify({
-            "status":  "saved",
-            "message": "Canvas received. AI vision analysis ready in V8.6.",
-            "size_kb": size_kb,
-        })
-
-    except Exception as e:
-        print(f"Canvas save error: {e}")
-        return jsonify({"error": str(e)}), 500
+        decoded = base64.b64decode(value, validate=True)
+        if len(decoded) > _MAX_BYTES:
+            return jsonify(error='Canvas image is too large.'), 400
+        with Image.open(io.BytesIO(decoded)) as img:
+            if img.format != 'PNG' or img.width * img.height > 4_000_000:
+                return jsonify(error='Invalid or oversized PNG.'), 400
+            img.verify()
+    except (ValueError, binascii.Error, OSError, UnidentifiedImageError, Image.DecompressionBombError):
+        return jsonify(error='Invalid PNG image.'), 400
+    with _lock:
+        _canvas_store[key] = value
+        _canvas_store.move_to_end(key)
+        while len(_canvas_store) > _MAX_ITEMS:
+            _canvas_store.popitem(last=False)
+    return jsonify(status='saved', message='Canvas received.', size_kb=len(decoded)//1024)
 
 
-@canvas_bp.route("/load", methods=["GET"])
+@canvas_bp.get('/load')
 def load_canvas():
-    """
-    GET /canvas/load?session_id=default
-
-    Returns last saved canvas for this session.
-    Used optionally to restore drawing after page refresh.
-
-    Response when found:
-      { "image": "data:image/png;base64,..." }
-
-    Response when not found:
-      { "image": null }
-    """
-    session_id = request.args.get("session_id", "default")
-    image_b64  = _canvas_store.get(session_id)
-
-    if image_b64:
-        return jsonify({"image": f"data:image/png;base64,{image_b64}"})
-    else:
-        return jsonify({"image": None})
+    key = _key(request.args.get('session_id', 'default'))
+    if not key:
+        return jsonify(error='Invalid canvas request.'), 400
+    with _lock:
+        value = _canvas_store.get(key)
+    return jsonify(image=f'data:image/png;base64,{value}' if value else None)

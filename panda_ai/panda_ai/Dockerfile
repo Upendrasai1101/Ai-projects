@@ -1,4 +1,4 @@
-FROM python:3.10-slim
+FROM python:3.12-slim
 
 # System dependencies
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -21,18 +21,13 @@ RUN pip install --no-cache-dir --upgrade pip \
 # Copy all app files to /app (root)
 COPY . .
 
-# Create upload directories
-RUN mkdir -p uploads/documents uploads/images uploads/audio
-
-# HF Spaces runs as non-root
+# Keep application files read-only to the unprivileged runtime user.
 RUN useradd -m -u 1000 pandauser \
-    && chown -R pandauser:pandauser /app
+    && mkdir -p /app/uploads/documents /app/uploads/images /app/uploads/audio /app/user_memories /app/user_pads \
+    && chown -R pandauser:pandauser /app/uploads /app/user_memories /app/user_pads \
+    && chmod -R u=rwX,go= /app/uploads /app/user_memories /app/user_pads
 
-# Pre-create directories and files with full permissions for pandauser to prevent write hangs
-RUN mkdir -p /app/uploads/documents /app/uploads/images /app/uploads/audio /app/user_memories \
-    && touch /app/tasks.json \
-    && chown -R pandauser:pandauser /app \
-    && chmod -R 777 /app
+ENV PANDA_REQUIRE_AUTH=1
 
 USER pandauser
 

@@ -1,3 +1,4 @@
+from accounts import track_http
 # FILE: maps_handler.py
 # Flask Blueprint for map coordinate resolution.
 # Called by app.py when Groq reply contains SHOW_MAP: trigger.
@@ -6,6 +7,7 @@
 from flask import Blueprint, request, jsonify
 import requests as _req
 import os
+from model_config import GROQ_REASONING_MODEL, MAP_FORMAT
 import json as _json
 
 maps_bp = Blueprint("maps", __name__)
@@ -72,16 +74,18 @@ def resolve_map():
 
         prompt = _build_map_prompt(query)
 
-        res = _req.post(
+        res = track_http("Groq", "map", _req.post,
             "https://api.groq.com/openai/v1/chat/completions",
             headers={
                 "Authorization": f"Bearer {key}",
                 "Content-Type":  "application/json",
             },
             json={
-                "model":       "llama-3.3-70b-versatile",
+                "model":       GROQ_REASONING_MODEL,
                 "messages":    [{"role": "user", "content": prompt}],
-                "max_tokens":  200,
+                "max_completion_tokens": 640,
+                "reasoning_effort": "low",
+                "response_format": MAP_FORMAT,
                 "temperature": 0.1,
             },
             timeout=15,
@@ -102,6 +106,10 @@ def resolve_map():
             if field not in data:
                 return jsonify({"error": f"Missing field from AI response: {field}"}), 500
 
+        if (any(type(data[k]) not in (int, float) for k in ("lat", "lon"))
+                or type(data["zoom"]) is not int or not 1 <= data["zoom"] <= 18
+                or not -90 <= data["lat"] <= 90 or not -180 <= data["lon"] <= 180):
+            return jsonify(error="Invalid map coordinates or zoom"), 502
         # Type safety
         data["lat"]  = float(data["lat"])
         data["lon"]  = float(data["lon"])

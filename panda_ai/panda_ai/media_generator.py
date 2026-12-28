@@ -1,20 +1,8 @@
 # --- FILE: media_generator.py --- V8 Studio
-"""
-media_generator.py — Panda AI V8 Studio
-Standalone media module. All three engines live here.
-app.py imports and calls these functions from /generate-media.
+"""Media Explorer: existing stock images, videos and audio-library selections."""
+from accounts import track_http
 
-Engines:
-  IMAGE  → Cloudflare Workers AI SD XL (2-account key rotation)
-           Fallback: Unsplash API photo search
-  VIDEO  → Pexels API (HD stock video search)
-  AUDIO  → Hardcoded CDN Library (SoundHelix, zero API key, instant)
-
-All keys loaded from environment — never hardcoded.
-Zero Pollinations dependency.
-"""
-
-import os, base64, random, requests
+import os, random, requests
 from dotenv import load_dotenv           # ← Fix 1: load .env before reading keys
 
 # Load .env FIRST — must happen before any os.getenv() calls
@@ -32,89 +20,8 @@ def _clean_key(name: str, default: str = "") -> str:
     raw = os.getenv(name, default) or default
     return raw.strip().replace('"', "").replace("'", "")
 
-def _build_cf_accounts() -> list:
-    """Build and validate CF account list with sanitised keys."""
-    accounts = []
-    for i in (1, 2):
-        acct_id = _clean_key(f"CF_ACCOUNT_ID_{i}")
-        token   = _clean_key(f"CF_API_TOKEN_{i}")
-        if acct_id and token:
-            accounts.append({"account_id": acct_id, "api_token": token})
-    return accounts
-
-_CF_ACCOUNTS  = _build_cf_accounts()
 _UNSPLASH_KEY = _clean_key("UNSPLASH_ACCESS_KEY")
-_PEXELS_KEY   = _clean_key("PEXELS_API_KEY")
-
-# Fix 3: Detailed startup debug — exact key presence + lengths
-print(f"[media_generator] dotenv loaded ✅")
-print(f"[media_generator] CF accounts : {len(_CF_ACCOUNTS)}"
-      + (f" (ID1={_clean_key('CF_ACCOUNT_ID_1')[:6]}…)" if _CF_ACCOUNTS else " ❌ none found"))
-print(f"[media_generator] Unsplash Key: {'✅ loaded' if _UNSPLASH_KEY else '❌ NOT SET'}"
-      + (f" (len={len(_UNSPLASH_KEY)})" if _UNSPLASH_KEY else ""))
-print(f"[media_generator] Pexels Key  : {'✅ loaded' if _PEXELS_KEY else '❌ NOT SET'}"
-      + (f" (len={len(_PEXELS_KEY)})" if _PEXELS_KEY else ""))
-print(f"[media_generator] Audio Engine: ✅ CDN Library (18 tracks, zero API key)")
-
-# ══════════════════════════════════════════════════════════════
-# IMAGE ENGINE
-# ══════════════════════════════════════════════════════════════
-
-def _cf_image(prompt: str) -> dict:
-    """
-    Try each CF account in random order (2-account rotation).
-    Returns raw PNG bytes as base64 on success.
-    Returns {"_cf_error": "...", "details": "..."} dict on complete failure
-    (caller checks for _cf_error key, never raises).
-    """
-    accounts = list(_CF_ACCOUNTS)
-    random.shuffle(accounts)
-    last_err = "No CF accounts configured"
-
-    for acct in accounts:
-        label = acct["account_id"][:8] + "…"
-        try:
-            url = (
-                f"https://api.cloudflare.com/client/v4/accounts/"
-                f"{acct['account_id']}/ai/run/"
-                f"@cf/stabilityai/stable-diffusion-xl-base-1.0"
-            )
-            headers = {
-                "Authorization": f"Bearer {acct['api_token']}",
-                "Content-Type":  "application/json",
-            }
-            payload = {"prompt": prompt, "num_steps": 20}
-            print(f"  CF [{label}] → POST request")
-            res = requests.post(url, headers=headers, json=payload, timeout=60)
-            print(f"  CF [{label}] → HTTP {res.status_code}")
-
-            if res.status_code == 200:
-                return {
-                    "b64":    base64.b64encode(res.content).decode("utf-8"),
-                    "mime":   "image/png",
-                    "url":    None,
-                    "source": "cloudflare",
-                }
-            elif res.status_code == 401:
-                last_err = f"CF [{label}]: 401 Unauthorized — check CF_API_TOKEN_{accounts.index(acct)+1}"
-                print(f"  ❌ {last_err}")
-            elif res.status_code == 403:
-                last_err = f"CF [{label}]: 403 Forbidden — check account ID or model access"
-                print(f"  ❌ {last_err}")
-            else:
-                try:    body_txt = res.json().get("errors", res.text[:200])
-                except: body_txt = res.text[:200]
-                last_err = f"CF [{label}]: HTTP {res.status_code} — {body_txt}"
-                print(f"  ❌ {last_err}")
-
-        except requests.exceptions.Timeout:
-            last_err = f"CF [{label}]: Request timed out (60s)"
-            print(f"  ❌ {last_err}")
-        except Exception as e:
-            last_err = f"CF [{label}]: {type(e).__name__}: {e}"
-            print(f"  ❌ {last_err}")
-
-    return {"_cf_error": "All Cloudflare accounts failed", "details": last_err}
+_PEXELS_KEY = _clean_key("PEXELS_API_KEY")
 
 
 def _unsplash_image(prompt: str) -> dict:
@@ -126,7 +33,7 @@ def _unsplash_image(prompt: str) -> dict:
         return {"_us_error": "Unsplash key missing", "details": "UNSPLASH_ACCESS_KEY not set in .env or HF Secrets"}
 
     try:
-        res = requests.get(
+        res = track_http("Unsplash", "image-discovery", requests.get,
             "https://api.unsplash.com/search/photos",
             params={"query": prompt, "per_page": 1, "orientation": "landscape"},
             headers={"Authorization": f"Client-ID {_UNSPLASH_KEY}"},
@@ -152,64 +59,16 @@ def _unsplash_image(prompt: str) -> dict:
         return {"_us_error": f"Unsplash {type(e).__name__}", "details": str(e)}
 
 
-def generate_image(prompt: str) -> dict:
-    """
-    Public — called by app.py /generate-media image branch.
-
-    Flow:
-      1. CF account rotation (random order) → returns _cf_error dict on fail
-      2. Unsplash fallback                  → returns _us_error dict on fail
-      3. Both failed → return structured error with details for debugging
-
-    Returns:
-      {type, b64, url, mime, source, prompt}   on success
-      {error, details}                          on failure  ← structured, no crash
-    """
+def discover_image(prompt: str) -> dict:
     if not prompt or not prompt.strip():
-        return {"error": "Prompt cannot be empty.", "details": ""}
-
-    cf_result = None
-    cf_err_details = ""
-
-    # ── Step 1: Cloudflare (try all accounts) ──
-    if _CF_ACCOUNTS:
-        cf_result = _cf_image(prompt)
-        if "_cf_error" in cf_result:
-            cf_err_details = cf_result.get("details", "")
-            print(f"  ❌ CF failed: {cf_err_details}")
-            cf_result = None   # trigger Unsplash fallback
-        else:
-            print("  ✅ Image via Cloudflare")
-
-    # ── Step 2: Unsplash fallback ──
-    if cf_result is None:
-        us_result = _unsplash_image(prompt)
-        if "_us_error" in us_result:
-            us_err_details = us_result.get("details", "")
-            print(f"  ❌ Unsplash failed: {us_err_details}")
-            # Both engines failed — return structured error with full debug info
-            return {
-                "error":   "Image generation failed on all engines.",
-                "details": f"Cloudflare: {cf_err_details or 'no accounts configured'} | Unsplash: {us_err_details}",
-            }
-        print("  ✅ Image via Unsplash fallback")
-        cf_result = us_result
-
-    return {
-        "type":   "image",
-        "b64":    cf_result.get("b64"),
-        "url":    cf_result.get("url"),
-        "mime":   cf_result.get("mime", "image/png"),
-        "source": cf_result.get("source", "cloudflare"),
-        "prompt": prompt,
-    }
+        return {"error": "Search query is required."}
+    result = _unsplash_image(prompt)
+    if "_us_error" in result:
+        return {"error": result["_us_error"]}
+    return {**result, "type": "image", "prompt": prompt}
 
 
-# ══════════════════════════════════════════════════════════════
-# VIDEO ENGINE
-# ══════════════════════════════════════════════════════════════
-
-def generate_video(prompt: str) -> dict:
+def discover_video(prompt: str) -> dict:
     """
     Public — called by app.py /generate-media video branch.
     Searches Pexels for HD video matching the prompt.
@@ -230,7 +89,7 @@ def generate_video(prompt: str) -> dict:
 
     try:
         print(f"  Pexels → searching '{prompt[:50]}'")
-        res = requests.get(
+        res = track_http("Pexels", "video-discovery", requests.get,
             "https://api.pexels.com/videos/search",
             params={"query": prompt, "per_page": 3, "size": "medium"},
             headers={"Authorization": _PEXELS_KEY},
@@ -343,7 +202,7 @@ _KEYWORD_MAP = [
 ]
 
 
-def generate_audio(prompt: str) -> dict:
+def discover_audio(prompt: str) -> dict:
     """
     Public — called by app.py /generate-media audio branch.
 
@@ -382,39 +241,14 @@ def generate_audio(prompt: str) -> dict:
 # DISPATCHER — single entry-point (optional convenience)
 # app.py can call this OR call each function directly
 # ══════════════════════════════════════════════════════════════
-def generate_media(media_type: str, prompt: str) -> dict:
-    """
-    Routes to generate_image / generate_video / generate_audio.
-
-    Args:
-        media_type: "image" | "video" | "audio"
-        prompt:     User creative prompt string
-
-    Returns:
-        Type-specific result dict, or {"error": "..."}
-    """
-    t = (media_type or "").lower().strip()
-    if   t == "image": return generate_image(prompt)
-    elif t == "video": return generate_video(prompt)
-    elif t == "audio": return generate_audio(prompt)
-    else:              return {"error": f"Unknown type: '{media_type}'. Use image, video, or audio."}
-
-
-# ── Standalone smoke-test: python media_generator.py ──
-if __name__ == "__main__":
-    print("\n=== AUDIO (instant, no key) ===")
-    for p in ["lofi chill", "epic battle", "jazz cafe", "something random"]:
-        r = generate_audio(p)
-        print(f"  '{p}' → {r['category']} · {r['title']}")
-
-    print("\n=== VIDEO (needs PEXELS_API_KEY) ===")
-    print(generate_video("beautiful Indian sunset timelapse"))
-
-    print("\n=== IMAGE (needs CF or UNSPLASH key) ===")
-    r = generate_image("panda in bamboo forest, photorealistic 4K")
-    if "error" in r:
-        print(r)
-    else:
-        src = r['source']
-        val = (f"b64={len(r['b64'])} chars" if r.get('b64') else f"url={str(r.get('url',''))[:60]}")
-        print(f"  source={src} · {val}")
+def discover_media(media_type: str, query: str) -> dict:
+    """Return existing media with explicit provenance; never claim generation."""
+    if not isinstance(query, str) or not query.strip():
+        return {"error": "Search query is required."}
+    handlers = {"image": discover_image, "video": discover_video, "audio": discover_audio}
+    if media_type not in handlers:
+        return {"error": "Unsupported media type."}
+    result = handlers[media_type](query.strip())
+    if "error" in result:
+        return {"error": result["error"]}
+    return {**result, "mode": "discovery", "generated": False}

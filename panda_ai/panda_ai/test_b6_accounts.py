@@ -1,0 +1,76 @@
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+from flask import jsonify
+import app as main
+from accounts import Store
+
+class B6Accounts(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
+        self.path=str(Path(self.tmp.name)/'test.sqlite3')
+        self.db=Store(self.path)
+        p=patch.dict(main.app.config,{'PANDA_STORE':self.db,'PANDA_GUEST_LIMIT':2,'PANDA_USER_LIMIT':3})
+        p.start(); self.addCleanup(p.stop)
+        self.a=main.app.test_client(); self.b=main.app.test_client()
+    def register(self,client,name='tester'):
+        return client.post('/account/register',json={'username':name,'password':'twelve-char-test-password'})
+    def chat(self,client,cid='shared',message='sample question'):
+        with patch.object(main,'live_search',side_effect=lambda *a:jsonify(reply='mocked answer',session_id=cid)):
+            return client.post('/chat',json={'message':message,'search_mode':'live','session_id':cid})
+    def test_auth_and_revocation(self):
+        self.assertEqual(self.register(self.a).status_code,201)
+        row=self.db.one('SELECT password_hash FROM accounts WHERE username=?',('tester',))
+        self.assertNotIn('twelve-char-test-password',row['password_hash'])
+        self.assertEqual(self.register(self.b).status_code,409)
+        self.assertEqual(self.b.post('/account/login',json={'username':'tester','password':'wrong'}).status_code,401)
+        self.assertEqual(self.b.post('/account/login',json={'username':'tester','password':'twelve-char-test-password'}).status_code,200)
+        with self.a.session_transaction() as s: token=s['account_token']
+        self.a.post('/account/logout',json={})
+        with self.a.session_transaction() as s: s['account_token']=token
+        self.assertIsNone(self.a.get('/account/status').json['user'])
+        self.assertIsNotNone(self.b.get('/account/status').json['user'])
+    def test_quota_guest_and_account(self):
+        self.assertEqual(self.chat(self.a).status_code,200)
+        self.assertEqual(self.chat(self.a).status_code,200)
+        self.assertEqual(self.chat(self.a).status_code,429)
+        self.assertEqual(self.a.get('/account/status').json['used'],2)
+        self.assertEqual(self.register(self.a).status_code,201)
+        for _ in range(3): self.assertEqual(self.chat(self.a).status_code,200)
+        self.assertEqual(self.chat(self.a).status_code,429)
+        self.a.post('/account/logout',json={})
+        self.assertEqual(self.chat(self.a).status_code,429)
+    def test_persistence_and_owner_isolation(self):
+        self.register(self.a,'alice'); self.register(self.b,'bob')
+        self.chat(self.a,message='alice private'); self.chat(self.b,message='bob private')
+        self.assertNotIn('bob private',str(self.a.get('/account/conversations/shared').json))
+        self.assertNotIn('alice private',str(self.b.get('/account/conversations/shared').json))
+        self.assertEqual(self.a.patch('/account/conversations/shared',json={'title':'renamed'}).status_code,200)
+        self.assertEqual(self.a.get('/account/conversations?q=renamed').json['conversations'][0]['title'],'renamed')
+        self.assertEqual(self.a.delete('/account/conversations/shared').status_code,200)
+        self.assertEqual(self.a.get('/account/conversations/shared').status_code,404)
+        uid=self.b.get('/account/status').json['user']['id']
+        self.assertEqual(Store(self.path).history(uid,'shared')[0]['content'],'bob private')
+    def test_memory_opt_in_and_clear(self):
+        self.register(self.a); self.register(self.b,'other')
+        self.assertFalse(self.a.get('/account/status').json['user']['memory_enabled'])
+        self.a.post('/account/memory',json={'enabled':True})
+        self.a.post('/profile',json={'name':'Alice'})
+        self.assertEqual(self.a.get('/memory').json['memory'],{'name':'Alice'})
+        self.assertEqual(self.b.get('/memory').json['memory'],{})
+        self.a.post('/memory/clear',json={})
+        self.assertEqual(self.a.get('/memory').json['memory'],{})
+    def test_password_minimum_local_and_remote(self):
+        self.assertEqual(self.a.post('/account/register',json={'username':'eight','password':'1234567'}).status_code,400)
+        self.assertEqual(self.a.post('/account/register',json={'username':'eight','password':'testpass'}).status_code,201)
+        with patch.dict(main.app.config,{'PANDA_PASSWORD_MIN':15}):
+            self.assertEqual(self.b.get('/account/status').json['password_min'],15)
+            self.assertEqual(self.b.post('/account/register',json={'username':'remote','password':'testpass'}).status_code,400)
+
+    def test_cross_origin_and_guest_access(self):
+        self.assertEqual(self.a.get('/account/conversations').status_code,401)
+        self.assertEqual(self.a.post('/account/register',json={},headers={'Origin':'https://example.invalid'}).status_code,403)
+        self.assertEqual(self.a.post('/account/register',json={'username':'bad','password':'short'}).status_code,400)
+
+if __name__=='__main__': unittest.main()

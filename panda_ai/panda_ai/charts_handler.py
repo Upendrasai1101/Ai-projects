@@ -1,3 +1,4 @@
+from accounts import track_http
 # FILE: charts_handler.py
 # Flask Blueprint for structured data and chart generation.
 # Called by app.py when Groq reply contains SHOW_CHART: trigger.
@@ -6,6 +7,8 @@
 from flask import Blueprint, request, jsonify
 import requests as _req
 import os
+import math
+from model_config import GROQ_REASONING_MODEL, CHART_FORMAT
 import json as _json
 
 charts_bp = Blueprint("charts", __name__)
@@ -82,16 +85,18 @@ def render_chart():
 
         prompt = _build_chart_prompt(query)
 
-        res = _req.post(
+        res = track_http("Groq", "chart", _req.post,
             "https://api.groq.com/openai/v1/chat/completions",
             headers={
                 "Authorization": f"Bearer {key}",
                 "Content-Type":  "application/json",
             },
             json={
-                "model":       "llama-3.3-70b-versatile",
+                "model":       GROQ_REASONING_MODEL,
                 "messages":    [{"role": "user", "content": prompt}],
-                "max_tokens":  500,
+                "max_completion_tokens": 1152,
+                "reasoning_effort": "low",
+                "response_format": CHART_FORMAT,
                 "temperature": 0.2,
             },
             timeout=20,
@@ -118,6 +123,14 @@ def render_chart():
         if not isinstance(data["datasets"], list) or len(data["datasets"]) == 0:
             return jsonify({"error": "datasets must be a non-empty array"}), 500
 
+        labels = data["labels"]
+        if not isinstance(labels, list) or not labels or not all(isinstance(x, str) for x in labels):
+            return jsonify(error="Invalid chart labels"), 502
+        for series in data["datasets"]:
+            values = series.get("data") if isinstance(series, dict) else None
+            if (not isinstance(values, list) or len(values) != len(labels)
+                    or any(type(v) not in (int, float) or not math.isfinite(v) for v in values)):
+                return jsonify(error="Invalid chart series"), 502
         return jsonify(data)
 
     except _json.JSONDecodeError:

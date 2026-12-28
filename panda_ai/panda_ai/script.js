@@ -11,6 +11,13 @@ let currentSession   = null;
 let currentMessages  = [];
 let pendingFiles     = [];
 let currentStudioType = 'image';
+let accountState = null;
+let accountsAvailable = false;
+let accountReady = false;
+let authMode = "login";
+let accountPasswordMin = 8;
+let entryPrompt = false;
+let authBusy = false;
 
 const $          = id => document.getElementById(id);
 const chatBox    = () => $('chat-box');
@@ -44,49 +51,11 @@ const LANG_MAP = {
 
 // Studio configuration per type
 const STUDIO_CONFIG = {
-    image: {
-        badge:     '⚡ Cloudflare Workers AI + Unsplash',
-        badgeClass:'engine-badge cf',
-        hint:      '💡 "a serene panda in bamboo forest at dawn, photorealistic 4K" — Stable Diffusion XL',
-        tabClass:  'img-tab',
-    },
-    video: {
-        badge:     '🎞 Pexels HD Video Library',
-        badgeClass:'engine-badge pexels',
-        hint:      '💡 "peaceful mountain waterfall, cinematic, slow motion" — Pexels curated video',
-        tabClass:  'vid-tab',
-    },
-    audio: {
-        badge:     '🎵 Panda CDN Music Library · No API Key',
-        badgeClass:'engine-badge pixabay',
-        hint:      '💡 Try: "happy", "lofi", "cinematic", "nature", "techno", "meditation", "epic", "jazz"',
-        tabClass:  'aud-tab',
-    },
+    image: {badge:'Unsplash photo search',badgeClass:'engine-badge cf',hint:'Try: bamboo forest, mountains, architecture'},
+    video: {badge:'Pexels stock video search',badgeClass:'engine-badge pexels',hint:'Try: waterfall, city skyline, sunset'},
+    audio: {badge:'Existing audio library',badgeClass:'engine-badge pixabay',hint:'Choose a mood or category, such as lofi, jazz, or ambient'},
 };
 
-// Illusion loading messages per type
-const ILLUSION_STEPS = {
-    image: [
-        '🔍 Panda is analysing your prompt…',
-        '🎨 Synthesising AI layers…',
-        '✨ Applying visual enhancements…',
-        '🖼️ Rendering high-resolution output…',
-    ],
-    video: [
-        '🔍 Scanning cinematic database…',
-        '🎞 Matching your scene…',
-        '⚡ Selecting HD footage…',
-        '🎥 Preparing your video…',
-    ],
-    audio: [
-        '🔍 Analysing musical style from your prompt…',
-        '🎼 Matching mood to our music library…',
-        '🎹 Selecting the perfect track…',
-        '🎵 Loading your audio experience…',
-    ],
-};
-
-// ════════════════════════════════════════
 // UTILITIES
 // ════════════════════════════════════════
 function scrollToBottom(){
@@ -258,59 +227,46 @@ function downloadFromBase64(b64, mime, fname){
 // ════════════════════════════════════════
 // PROFILE & USER IDENTITY (V8.3)
 // ════════════════════════════════════════
-async function checkFirstVisit() {
+async function applyGuestProfile() {
+  if(accountState)return;
   try {
-    const res  = await fetch('/profile');
-    const data = await res.json();
-    if (data.is_new_user) {
-      showWelcomeModal();
-    } else {
-      applyUserName(data.profile.name || "there");
-    }
-  } catch {
-    // Silent fail — don't block chat
-  }
+    const res=await fetch('/profile');const data=await res.json();
+    if(!accountState)applyUserName(data.profile?.name||'there');
+  } catch {}
 }
-
 function applyUserName(name) {
-  document.querySelectorAll('[data-user-name]')
-    .forEach(el => el.textContent = name);
-}
-
-function showWelcomeModal() {
-  document.getElementById('profile-overlay').style.display = 'flex';
-}
-
-async function saveUserProfile() {
-  const input = document.getElementById('profile-name-input');
-  const name  = input.value.trim();
-  if (!name) { input.style.borderColor = '#e44'; return; }
-
-  await fetch('/profile', {
-    method:  'POST',
-    headers: {'Content-Type': 'application/json'},
-    body:    JSON.stringify({ name })
-  });
-
-  document.getElementById('profile-overlay').style.display = 'none';
-  applyUserName(name);
+  document.querySelectorAll('[data-user-name]').forEach(el=>el.textContent=name);
 }
 
 // ════════════════════════════════════════
 // SOURCES RENDERING (V8.3)
 // ════════════════════════════════════════
-function renderSources(sources) {
+function renderSources(sources, live=false) {
   if (!sources || !sources.length) return '';
+  let excerptsLeft = 3;
   const links = sources
-    .filter(s => s.url)
+    .filter(s => typeof s?.url === 'string' && /^https?:\/\//i.test(s.url))
     .map(s => {
+      if (live) {
+        try {
+          const parsed = new URL(s.url);
+          if (!parsed.hostname || parsed.username || parsed.password || /[\s\\]/.test(s.url)) return '';
+        } catch { return ''; }
+      }
       const url = escHtml(s.url);
       const title = escHtml(s.title || 'Source');
       const source = escHtml(s.source || 'Unknown');
+      const date = live && /^\d{4}-\d{2}-\d{2}$/.test(s.published_date)
+        ? ` · <time>${escHtml(s.published_date)}</time>` : '';
+      let excerpt = '';
+      if (live && s.show_excerpt && typeof s.content === 'string' && s.content && excerptsLeft > 0) {
+        excerptsLeft--;
+        excerpt = `<div class="source-excerpt"><strong>Source excerpt (${source})</strong> ${escHtml(s.content.slice(0,400))}</div>`;
+      }
       return `<a href="${url}" target="_blank" rel="noopener" style="display:flex;gap:6px;align-items:center;font-size:0.78rem;color:var(--accent);text-decoration:none;padding:4px 0;margin:2px 0;">
         <span style="opacity:0.5">↗</span>
-        <span>${title} — ${source}</span>
-      </a>`;
+        <span>${title} — ${source}${date}</span>
+      </a>${excerpt}`;
     }).join('');
   if (!links) return '';
   return `<div style="margin-top:10px;padding-top:8px;border-top:0.5px solid var(--border);">
@@ -344,6 +300,15 @@ function addMsgActions(wrap, text){
     wrap.appendChild(a); wrap.appendChild(r);
 }
 
+function addFeedbackActions(parent,token){
+    if(typeof token!=='string')return;const group=document.createElement('div');group.className='feedback-actions';const status=document.createElement('span');status.className='account-muted';status.setAttribute('role','status');
+    const buttons=[];for(const [rating,label] of [['helpful','Helpful'],['not_helpful','Not helpful']]){
+        const b=document.createElement('button');b.type='button';b.className='admin-inline-button';b.textContent=label;b.setAttribute('aria-pressed','false');buttons.push(b);
+        b.onclick=async()=>{buttons.forEach(x=>x.disabled=true);try{await accountRequest('/account/feedback',{method:'POST',body:JSON.stringify({token,rating})});buttons.forEach(x=>x.setAttribute('aria-pressed',String(x===b)));status.textContent='Feedback saved.';}catch(e){status.textContent=e.message;}finally{buttons.forEach(x=>x.disabled=false);}};group.append(b);
+    }group.append(status);parent.append(group);
+}
+function responseMessage(reply,data,live=false){return {role:'ai',content:reply,live,searched:!!data.searched,sources:data.sources||[],file_type:data.file_type,widget_type:data.widget_type,widget_data:data.widget_data,feedback_token:data.feedback_token};}
+
 function getBotReplyText(data){
     const candidates=[data?.reply,data?.response,data?.answer,data?.text];
     for(const value of candidates){
@@ -353,7 +318,7 @@ function getBotReplyText(data){
     return "I couldn't generate a response based on the search context. Please rephrase or try again.";
 }
 
-function appendMessage(role,content,searched,fileBadge){
+function appendMessage(role,content,searched,fileBadge,sources,live=false,feedbackToken=null){
     const w=document.getElementById('welcome'); if(w) w.remove();
     const box=chatBox(); if(!box) return null;
     const normalizedContent = (content ?? '').toString().trim();
@@ -368,12 +333,13 @@ function appendMessage(role,content,searched,fileBadge){
     av.textContent=role==='ai'?'🐼':'👤';
     row.appendChild(av);
     const mc=document.createElement('div'); mc.className='msg-content';
-    if(role==='ai'&&searched){const b=document.createElement('div');b.className='search-badge';b.innerHTML='🌐 Live Search';mc.appendChild(b);}
-    if(fileBadge){const b=document.createElement('div');b.className='file-badge';b.innerHTML=`📁 ${fileBadge}`;mc.appendChild(b);}
+    if(role==='ai'&&searched){const b=document.createElement('div');b.className='search-badge';b.textContent=live?'🌐 Live Search':'🌐 Web sources';mc.appendChild(b);}
+    if(fileBadge){const b=document.createElement('div');b.className='file-badge';b.textContent=`📁 ${fileBadge}`;mc.appendChild(b);}
     const bub=document.createElement('div'); bub.className=role==='ai'?'bubble ai':'bubble user';
     bub.innerHTML=role==='ai'?renderMd(content):escHtml(content);
     mc.appendChild(bub);
-    if(role==='ai') addMsgActions(mc,content);
+    if(sources?.length) mc.insertAdjacentHTML('beforeend',renderSources(sources,live));
+    if(role==='ai'){addMsgActions(mc,content);if(feedbackToken)addFeedbackActions(mc,feedbackToken);}
     row.appendChild(mc); box.appendChild(row); scrollToBottom();
     return row;
 }
@@ -396,7 +362,7 @@ function updateFilePreview(){
     const p=$('file-preview'); if(!p) return;
     if(!pendingFiles.length){p.innerHTML='';p.classList.remove('show');return;}
     p.classList.add('show');
-    p.innerHTML='📎 '+pendingFiles.map((f,i)=>`<span class="file-tag">${f.name} <span class="file-tag-remove" onclick="removeFile(${i})">✕</span></span>`).join('');
+    p.innerHTML='📎 '+pendingFiles.map((f,i)=>`<span class="file-tag">${escHtml(f.name)} <span class="file-tag-remove" onclick="removeFile(${i})">✕</span></span>`).join('');
 }
 function removeFile(idx){pendingFiles.splice(idx,1);updateFilePreview();}
 
@@ -405,27 +371,24 @@ function removeFile(idx){pendingFiles.splice(idx,1);updateFilePreview();}
 // Shown in the status bar while the server-side cloud API call runs.
 // Replaces the old generic "Analysing file..." message.
 const FILE_PROCESSING_STATUS = {
-    // Images → HF BLIP captioning API
-    jpg:  '🖼️ Sending to HF BLIP — captioning your image...',
-    jpeg: '🖼️ Sending to HF BLIP — captioning your image...',
-    png:  '🖼️ Sending to HF BLIP — captioning your image...',
-    bmp:  '🖼️ Sending to HF BLIP — captioning your image...',
-    tiff: '🖼️ Sending to HF BLIP — captioning your image...',
-    // Audio → Groq Whisper API
-    mp3:  '🎵 Sending to Groq Whisper — transcribing audio...',
-    wav:  '🎵 Sending to Groq Whisper — transcribing audio...',
-    ogg:  '🎵 Sending to Groq Whisper — transcribing audio...',
-    // Video → ffmpeg extract → Groq Whisper API
-    mp4:  '🎬 Extracting audio → Groq Whisper — this may take ~15s...',
-    avi:  '🎬 Extracting audio → Groq Whisper — this may take ~15s...',
-    mov:  '🎬 Extracting audio → Groq Whisper — this may take ~15s...',
-    // Documents (fast, local extraction — no cloud)
-    pdf:  '📄 Reading PDF...',
-    docx: '📝 Reading Word document...',
-    xlsx: '📊 Reading Excel spreadsheet...',
-    xls:  '📊 Reading Excel spreadsheet...',
-    pptx: '📋 Reading PowerPoint...',
+    jpg: 'Analyzing image...', jpeg: 'Analyzing image...', png: 'Analyzing image...',
+    bmp: 'Analyzing image...', tiff: 'Analyzing image...',
+    pdf: 'Reading PDF...', docx: 'Reading Word document...',
+    xlsx: 'Reading Excel spreadsheet...', pptx: 'Reading PowerPoint...',
 };
+function queueUploadFiles(files){
+    if (!files.length) return;
+    const valid = files.filter(f => Object.hasOwn(FILE_PROCESSING_STATUS, f.name.split('.').pop().toLowerCase()));
+    if (valid.length !== files.length) {
+        setStatus('Only PDF, DOCX, XLSX, PPTX and image files are supported.', '');
+    }
+    if (valid.length) {
+        pendingFiles = [...pendingFiles, ...valid];
+        updateFilePreview();
+        const i = userInput();
+        if (i) { i.placeholder = 'Ask about the file...'; i.focus(); }
+    }
+}
 
 function getFileStatusMsg(files) {
     // If multiple files, show generic message
@@ -435,7 +398,7 @@ function getFileStatusMsg(files) {
 }
 
 async function uploadAndAnalyze(){
-    if(!pendingFiles.length) return;
+    if(!accountReady || !pendingFiles.length) return;
     showChat();
     const question=(userInput()?.value.trim())||'Please summarize this file';
     const fileNames=pendingFiles.map(f=>f.name).join(', ');
@@ -454,11 +417,13 @@ async function uploadAndAnalyze(){
         fd.append('question',question); fd.append('session_id',sessionId);
         const res=await fetch('/upload',{method:'POST',body:fd});
         const data=await res.json(); hideLoading();
+        if(accountsAvailable) refreshAccount();
+        if(data.history_warning) setStatus(data.history_warning,'');
         if(data.error) appendMessage('ai','⚠️ '+data.error,false,null);
         else{
             const replyText = getBotReplyText(data);
-            currentMessages.push({role:'ai',content:replyText});persistSessions();
-            appendMessage('ai',replyText,data.searched||false,data.file_type||'File');
+            currentMessages.push(responseMessage(replyText,data));persistSessions();
+            appendMessage('ai',replyText,data.searched||false,data.file_type||'File',data.sources,false,data.feedback_token);
             if(ttsEnabled) speakText(replyText);
         }
     }catch{hideLoading();appendMessage('ai','⚠️ Upload failed. Please try again.',false,null);}
@@ -470,6 +435,7 @@ async function uploadAndAnalyze(){
 // SEND — unchanged core
 // ════════════════════════════════════════
 async function sendMessage(overrideText){
+    if(!accountReady)return;
     if(pendingFiles.length){await uploadAndAnalyze();return;}
     showChat();
     const inp=userInput();
@@ -485,23 +451,23 @@ async function sendMessage(overrideText){
         if(currentSession){currentSession.title=t;renderChatList();}
     }
     const ls=$('lang-select'); const langInstr=LANG_MAP[ls?ls.value:'en']||'';
+    const live=$('search-mode').value==='live';
+    const visual=$('visual-mode')?.value || 'auto';
+    if($('visual-mode')) $('visual-mode').value='auto';
+    const payload={message:msg,session_id:sessionId,lang_instruction:langInstr,visual};
+    if(live) Object.assign(payload,{search_mode:'live',answer_mode:$('answer-mode').value});
     try{
         const res=await fetch('/chat',{method:'POST',headers:{'Content-Type':'application/json'},
-            body:JSON.stringify({message:msg,session_id:sessionId,lang_instruction:langInstr})});
+            body:JSON.stringify(payload)});
         const data=await res.json(); hideLoading();
+        if(accountsAvailable) refreshAccount();
+        if(data.history_warning) setStatus(data.history_warning,'');
         if(data.error) appendMessage('ai','⚠️ '+data.error,false,null);
         else{
             const replyText = getBotReplyText(data);
-            currentMessages.push({role:'ai',content:replyText});persistSessions();
-            const msgEl=appendMessage('ai',replyText,data.searched||false,null);
-            handleWidgetResponse(data);
-            // Add sources under the message if available
-            if(data.sources && data.sources.length > 0 && msgEl) {
-                const sourcesDiv=document.createElement('div');
-                sourcesDiv.innerHTML=renderSources(data.sources);
-                const bubble=msgEl.querySelector('.bubble.ai');
-                if(bubble && bubble.parentElement) bubble.parentElement.appendChild(sourcesDiv);
-            }
+            const saved=responseMessage(replyText,data,live);currentMessages.push(saved);persistSessions();
+            const row=appendMessage('ai',replyText,data.searched,null,data.sources,live,data.feedback_token);
+            if(visual!=='text'){const rendered=await handleWidgetResponse(data,row,live);if(rendered){saved.widget_data=rendered;persistSessions();}}
             if(ttsEnabled) speakText(replyText);}
     }catch{hideLoading();appendMessage('ai','⚠️ Network error.',false,null);}
     setStatus('');isLoading=false;if(btn)btn.disabled=false;inp?.focus();
@@ -649,7 +615,7 @@ function setStudioType(type, tabEl){
     if(badge){badge.textContent=cfg.badge; badge.className=cfg.badgeClass;}
     const hint = $('studio-hint'); if(hint) hint.textContent=cfg.hint;
     const out  = $('studio-output');
-    if(out) out.innerHTML=`<div class="studio-status">Ready to generate ${type}!</div>`;
+    if(out) out.innerHTML=`<div class="studio-status">Ready to find ${type} media.</div>`;
 }
 
 function openStudio(type='image'){
@@ -660,81 +626,34 @@ function openStudio(type='image'){
     if(tabs[idx]) setStudioType(type, tabs[idx]);
 }
 
-/**
- * Run the 4-step illusion loading sequence.
- * Each step shows for ~1 second before the real API call is made.
- * Returns a cleanup function.
- */
-function runIllusionSteps(type, outputEl){
-    const steps = ILLUSION_STEPS[type] || ILLUSION_STEPS.image;
-    let idx = 0;
-    // Show first step immediately
-    const render = (msg) => {
-        if(!outputEl) return;
-        outputEl.innerHTML = `
-            <div style="display:flex;flex-direction:column;align-items:center;gap:14px;width:100%">
-                <div style="display:flex;gap:6px">
-                    <span style="width:10px;height:10px;border-radius:50%;background:var(--accent);animation:typeBounce 1.2s infinite;animation-delay:0s"></span>
-                    <span style="width:10px;height:10px;border-radius:50%;background:var(--accent);animation:typeBounce 1.2s infinite;animation-delay:.2s"></span>
-                    <span style="width:10px;height:10px;border-radius:50%;background:var(--accent);animation:typeBounce 1.2s infinite;animation-delay:.4s"></span>
-                </div>
-                <div class="illusion-step">${msg}</div>
-            </div>`;
-    };
-    render(steps[0]);
-    const timer = setInterval(()=>{
-        idx = (idx+1) % steps.length;
-        render(steps[idx]);
-    }, 1000);
-    return () => clearInterval(timer);
-}
-
 async function generateStudioMedia(){
     const promptEl = $('studio-prompt');
     const outputEl = $('studio-output');
-    const genBtn   = $('studio-gen-btn');
-    const prompt   = promptEl ? promptEl.value.trim() : '';
-    if(!prompt){alert('Please enter a prompt!');return;}
-
-    if(genBtn){genBtn.disabled=true;genBtn.textContent='⏳ Generating...';}
-
-    // Start illusion loading sequence (4-second premium feel)
-    const stopIllusion = runIllusionSteps(currentStudioType, outputEl);
-
-    // Parallel: fire real API request immediately
-    let data = null;
-    let apiError = null;
-    try{
-        const res = await fetch('/generate-media',{
-            method:'POST',
-            headers:{'Content-Type':'application/json'},
-            body:JSON.stringify({type:currentStudioType,prompt}),
+    const genBtn = $('studio-gen-btn');
+    const prompt = promptEl ? promptEl.value.trim() : '';
+    if (!prompt || prompt.length > 500) { alert('Enter a search query between 1 and 500 characters.'); return; }
+    const requestedType = currentStudioType;
+    const tabs = [...document.querySelectorAll('.studio-tab')];
+    if(genBtn){genBtn.disabled=true;genBtn.textContent='Searching...';}
+    tabs.forEach(tab=>tab.disabled=true);
+    if(outputEl) outputEl.innerHTML='<div class="studio-status" role="status">Searching existing media...</div>';
+    try {
+        const res = await fetch('/discover-media', {
+            method:'POST', headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({type:requestedType,prompt}),
         });
-        data = await res.json();
-        if(data.error) apiError = data.error;
-    }catch(err){
-        apiError = 'Network error — please check your connection.';
-        console.error('Studio API error:',err);
+        const data = await res.json();
+        if (!res.ok || data.error || data.mode!=='discovery' || data.generated!==false) {
+            throw new Error(data.error || 'Media discovery failed.');
+        }
+        renderStudioOutput(data,prompt,outputEl);
+        pushMediaToChat(data,prompt);
+    } catch(err) {
+        if(outputEl) outputEl.innerHTML='<div class="studio-status">'+escHtml(err.message || 'Media discovery failed.')+'</div>';
+    } finally {
+        if(genBtn){genBtn.disabled=false;genBtn.textContent='Search';}
+        tabs.forEach(tab=>tab.disabled=false);
     }
-
-    // Minimum 4-second illusion: wait for rest of delay if API was fast
-    // (already async — illusion timer keeps running until we call stop)
-    // We add a small wait so illusion shows at least 2 full steps:
-    await new Promise(r=>setTimeout(r,2000));
-    stopIllusion();
-
-    if(genBtn){genBtn.disabled=false;genBtn.textContent='✨ Generate';}
-
-    if(apiError){
-        if(outputEl) outputEl.innerHTML=`<div class="studio-status">⚠️ ${escHtml(apiError)}</div>`;
-        return;
-    }
-
-    // ── Render result in output card ──
-    renderStudioOutput(data, prompt, outputEl);
-
-    // ── Push card to chat ──
-    pushMediaToChat(data, prompt);
 }
 
 function renderStudioOutput(data, prompt, outputEl){
@@ -752,7 +671,7 @@ function renderStudioOutput(data, prompt, outputEl){
         img.alt = prompt;
         img.onerror = ()=>{ outputEl.innerHTML='<div class="studio-status">⚠️ Image failed. Try again.</div>'; };
 
-        const src  = data.source==='cloudflare'?'⚡ Cloudflare SD':'📷 Unsplash';
+        const src = 'Unsplash photo';
         const info = document.createElement('div');
         info.style.cssText='font-size:10px;color:var(--muted);text-align:center;margin-top:4px';
         info.textContent = `${src} · "${prompt.slice(0,40)}${prompt.length>40?'…':''}"`;
@@ -794,7 +713,7 @@ function renderStudioOutput(data, prompt, outputEl){
         cat.textContent=`Category: ${(data.category||'ambient').toUpperCase()} · Panda CDN Library`;
 
         const aud=document.createElement('audio');
-        aud.controls=true; aud.autoplay=true;
+        aud.controls=true; aud.autoplay=false;
         aud.style.cssText='width:100%;border-radius:10px';
         attachAudioFallback(aud, data, 'Audio failed to load. Try another prompt.', outputEl);
 
@@ -831,7 +750,7 @@ function pushMediaToChat(data, prompt){
 
     // Header
     const hdr=document.createElement('div'); hdr.className='media-bubble-header';
-    const typeLabels={image:'🖼️ Generated Image',video:'🎥 Generated Video',audio:'🎵 Generated Audio'};
+    const typeLabels={image:'Found Image',video:'Found Video',audio:'Library Audio'};
     const srcLabels={cloudflare:'⚡ CF Workers AI',unsplash:'📷 Unsplash',pexels:'🎞 Pexels',pixabay:'🎵 Pixabay',cdn:'🎵 CDN Library'};
     hdr.innerHTML=`<span>${typeLabels[data.type]||'🎨 Media'}</span><span style="font-size:9px;opacity:.7">${srcLabels[data.source]||''}</span>`;
     card.appendChild(hdr);
@@ -874,7 +793,7 @@ function pushMediaToChat(data, prompt){
     }
 
     card.appendChild(body); mc.appendChild(card);
-    addMsgActions(mc, `Generated ${data.type}: ${prompt}`);
+    addMsgActions(mc, `Discovered ${data.type}: ${prompt}`);
     row.appendChild(mc); box.appendChild(row); scrollToBottom();
 }
 
@@ -890,13 +809,13 @@ function closeModal(id){const m=$(id);if(m)m.classList.remove('show');}
 async function saveTask(){
     const nameEl=$('task-name'),timeEl=$('task-time');
     const name=nameEl?nameEl.value.trim():''; if(!name){alert('Enter a task');return;}
-    await fetch('/tasks',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({task:name,remind_at:timeEl?timeEl.value:''})});
+    try{const res=await fetch('/tasks',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({task:name,remind_at:timeEl?timeEl.value:''})});if(!res.ok){const data=await res.json();alert(data.error||'Could not save task.');return;}}catch{alert('Could not save task. Please try again.');return;}
     if(nameEl)nameEl.value='';if(timeEl)timeEl.value=''; loadTasksList();
 }
 async function loadTasksList(){
     const list=$('task-list'); if(!list) return;
     try{
-        const res=await fetch('/tasks');const data=await res.json();const tasks=data.tasks||[];
+        const res=await fetch('/tasks');if(!res.ok)throw new Error('Tasks unavailable');const data=await res.json();const tasks=data.tasks||[];
         if(!tasks.length){list.innerHTML='<div class="no-tasks">No tasks yet!</div>';return;}
         list.innerHTML=tasks.map(t=>`<div class="task-item ${t.done?'done':''}">
             <div class="task-item-text"><div>${escHtml(t.task)}</div>${t.remind_at?`<div class="task-item-time">⏰ ${new Date(t.remind_at).toLocaleString()}</div>`:''}</div>
@@ -912,41 +831,119 @@ async function deleteTask(id){await fetch(`/tasks/${id}`,{method:'DELETE'});load
 // ════════════════════════════════════════
 function setHeroTitle(){const hero=document.getElementById('hero-title'); if(hero) hero.textContent='Panda AI';}
 function startSession(){sessionId='sess_'+Date.now()+'_'+Math.random().toString(36).slice(2,7);currentMessages=[];currentSession={id:sessionId,title:'New Chat',messages:[],ts:Date.now()};chatSessions.unshift(currentSession);persistSessions();renderChatList();if(topbarTitle())topbarTitle().textContent='New Chat';setHeroTitle();}
-function persistSessions(){if(currentSession){currentSession.messages=[...currentMessages];currentSession.ts=Date.now();}try{localStorage.setItem('pandaSessions',JSON.stringify(chatSessions.slice(0,30)));}catch{}}
-function loadSession(id){
-    showChat();
-    const s=chatSessions.find(s=>s.id===id);if(!s)return;currentSession=s;sessionId=s.id;currentMessages=s.messages?[...s.messages]:[];const box=chatBox();if(box){box.innerHTML='';currentMessages.forEach(m=>appendMessage(m.role,m.content));}if(topbarTitle())topbarTitle().textContent=s.title||'Chat';renderChatList();sidebarEl()&&sidebarEl().classList.remove('open');
+function persistSessions(){if(currentSession){currentSession.messages=[...currentMessages];currentSession.ts=Date.now();}if(accountState || !accountReady)return;try{localStorage.setItem('pandaSessions',JSON.stringify(chatSessions.slice(0,30)));}catch{}}
+async function loadSession(id){
+    if(isLoading)return;
+    const s=chatSessions.find(s=>s.id===id); if(!s)return;
+    if(accountState && !s.messages){try{const r=await accountRequest('/account/conversations/'+encodeURIComponent(id));s.messages=r.messages.map(m=>({...m,role:m.role==='assistant'?'ai':m.role}));}catch(e){setStatus(e.message,'');return;}}
+    showChat(); currentSession=s;sessionId=s.id;currentMessages=s.messages?[...s.messages]:[];
+    const box=chatBox();if(box){box.innerHTML='';for(const m of currentMessages){const row=appendMessage(m.role,m.content,m.searched??m.live,m.file_type,m.sources,m.live,m.feedback_token);if(m.widget_type&&m.widget_data)await handleWidgetResponse(m,row,true);}}
+    if(topbarTitle())topbarTitle().textContent=s.title||'Chat';renderChatList();sidebarEl()?.classList.remove('open');
 }
-function deleteSession(id){chatSessions=chatSessions.filter(s=>s.id!==id);persistSessions();if(currentSession&&currentSession.id===id){currentSession=null;currentMessages=[];const box=chatBox();if(box)box.innerHTML=buildWelcomeHTML();setHeroTitle();}renderChatList();}
-function renderChatList(){const cl=chatList();if(!cl)return;if(!chatSessions.length){cl.innerHTML='<div class="no-chats">No chats yet 🐼<br>Start a new chat!</div>';return;}cl.innerHTML=chatSessions.map(s=>`<div class="chat-item ${currentSession&&currentSession.id===s.id?'active':''}" onclick="loadSession('${s.id}')"><span class="chat-item-icon">💬</span><div class="chat-item-text"><div class="chat-item-title">${escHtml(s.title||'New Chat')}</div><div class="chat-item-time">${new Date(s.ts).toLocaleDateString()}</div></div><button class="chat-item-del" onclick="event.stopPropagation();deleteSession('${s.id}')">🗑</button></div>`).join('');}
+async function deleteSession(id){
+    if(isLoading||!confirm('Delete this chat?'))return;
+    if(accountState){try{await accountRequest('/account/conversations/'+encodeURIComponent(id),{method:'DELETE'});}catch(e){setStatus(e.message,'');return;}}
+    chatSessions=chatSessions.filter(s=>s.id!==id);if(currentSession?.id===id){currentSession=null;currentMessages=[];if(chatBox())chatBox().innerHTML=buildWelcomeHTML();setHeroTitle();}persistSessions();renderChatList();
+}
+async function renameSession(id){
+    if(isLoading)return;const s=chatSessions.find(x=>x.id===id);if(!s)return;const title=prompt('Chat title',s.title||'New Chat');if(!title?.trim()||title.length>100)return;
+    if(accountState){try{await accountRequest('/account/conversations/'+encodeURIComponent(id),{method:'PATCH',body:JSON.stringify({title})});}catch(e){setStatus(e.message,'');return;}}
+    s.title=title.trim();if(currentSession?.id===id&&topbarTitle())topbarTitle().textContent=s.title;persistSessions();renderChatList();
+}
+function renderChatList(){
+    const cl=chatList();if(!cl)return;cl.replaceChildren();const q=($('chat-search')?.value||'').toLowerCase();
+    const matches=chatSessions.filter(s=>(s.title||'New Chat').toLowerCase().includes(q));
+    if(!matches.length){const el=document.createElement('div');el.className='no-chats';el.textContent=q?'No matching chats':'No chats yet. Start a new chat!';cl.append(el);return;}
+    for(const s of matches){const row=document.createElement('div');row.className='chat-item'+(currentSession?.id===s.id?' active':'');const txt=document.createElement('div');txt.className='chat-item-text';const title=document.createElement('div');title.className='chat-item-title';title.textContent=s.title||'New Chat';const time=document.createElement('div');time.className='chat-item-time';time.textContent=new Date(s.ts).toLocaleDateString();txt.append(title,time);row.append(txt);row.onclick=()=>loadSession(s.id);
+      for(const [label,fn] of [['Rename',renameSession],['Delete',deleteSession]]){const b=document.createElement('button');b.type='button';b.className='chat-item-del';b.textContent=label==='Rename'?'✎':'×';b.setAttribute('aria-label',label+' chat');b.title=label;b.onclick=e=>{e.stopPropagation();fn(s.id);};row.append(b);}cl.append(row);}
+}
+async function accountRequest(path,options={}){
+    const r=await fetch(path,{...options,headers:{'Content-Type':'application/json',...(options.headers||{})}});const data=await r.json();if(!r.ok)throw new Error(data.error||'Account request failed');return data;
+}
+async function refreshAccount(switchChats=false){
+    try{
+       const data=await accountRequest('/account/status');accountsAvailable=true;
+       switchChats=switchChats||accountState?.id!==data.user?.id;accountState=data.user;
+       $('account-btn').hidden=false;$('account-btn').textContent=accountState?'Account: '+accountState.username:'Sign in / Register';
+       $('account-usage').textContent=`Daily questions: ${data.used} / ${data.limit}`;
+       $('account-entry-limits').textContent=`Guest: ${data.guest_limit??10} questions/day · Account: ${data.user_limit??30} questions/day`;
+       accountPasswordMin=Number(data.password_min)||8;
+       $('account-entry').hidden=!!accountState;$('account-controls').hidden=!accountState;
+       $('admin-btn').hidden=accountState?.role!=='admin';if(accountState?.role!=='admin'){clearAdmin();if($('admin-container').style.display==='flex')showChat();}
+       $('account-memory').checked=!!accountState?.memory_enabled;
+       if(switchChats){accountReady=false;applyUserName(accountState?.username||'there');currentSession=null;currentMessages=[];sessionId='sess_'+Date.now();
+         if(chatBox())chatBox().innerHTML=buildWelcomeHTML();if(topbarTitle())topbarTitle().textContent='New Chat';
+         if(accountState){chatSessions=[];renderChatList();chatSessions=(await accountRequest('/account/conversations')).conversations;}
+         else{try{chatSessions=JSON.parse(localStorage.getItem('pandaSessions')||'[]');}catch{chatSessions=[];}}
+         renderChatList();}
+       accountReady=true;return true;
+    }catch(e){if(e.message==='Account database is not configured.' && !accountsAvailable){accountReady=true;return true;}
+       accountReady=false;setStatus('Account service unavailable. Reload to retry.','');$('account-message').textContent=e.message;return false;}
+}
+function setAuthMode(mode){
+    authMode=mode==='register'?'register':'login';const reg=authMode==='register';
+    $('account-login-mode').setAttribute('aria-pressed',String(!reg));$('account-register-mode').setAttribute('aria-pressed',String(reg));
+    $('account-confirm-label').hidden=!reg;$('account-confirm').required=reg;$('account-password').autocomplete=reg?'new-password':'current-password';
+    $('account-password').minLength=reg?accountPasswordMin:0;$('account-confirm').minLength=reg?accountPasswordMin:0;
+    $('account-register-hint').textContent=`Choose a password of at least ${accountPasswordMin} characters. Account conversations are saved on the server.`;
+    $('account-password').value='';$('account-confirm').value='';$('account-submit').textContent=reg?'Create account':'Sign in';$('account-register-hint').hidden=!reg;$('account-message').textContent='';
+}
+function guestChosen(){try{return sessionStorage.getItem('pandaGuestEntry')==='1';}catch{return false;}}
+function enterGuest(){
+    try{sessionStorage.setItem('pandaGuestEntry','1');}catch{}
+    entryPrompt=false;$('account-dialog').close();applyGuestProfile();userInput()?.focus();
+}
+function showAccountDialog(startup=false){
+    if(isLoading||!accountsAvailable)return;entryPrompt=startup;
+    $('account-heading').textContent=accountState?'Your account':'Welcome to Panda AI';
+    $('account-subtitle').textContent=accountState?accountState.username:'Choose how you want to get started.';
+    $('account-entry').hidden=!!accountState;$('account-controls').hidden=!accountState;$('account-close').hidden=startup;
+    $('account-message').textContent='';$('account-name').value='';setAuthMode('login');
+    if(!$('account-dialog').open)$('account-dialog').showModal();
+}
+function wireAccounts(){
+    $('chat-search').addEventListener('input',renderChatList);
+    $('admin-btn').addEventListener('click',()=>{if(accountState?.role==='admin'&&!isLoading){switchView('admin-container');sidebarEl()?.classList.remove('open');loadAdmin();}});
+    $('admin-refresh').addEventListener('click',loadAdmin);
+    $('account-btn').addEventListener('click',()=>showAccountDialog(false));
+    $('account-guest').addEventListener('click',()=>{if(!authBusy)enterGuest();});
+    $('account-close').addEventListener('click',()=>{if(!authBusy)$('account-dialog').close();});
+    $('account-dialog').addEventListener('cancel',e=>{if(entryPrompt||authBusy)e.preventDefault();});
+    $('account-login-mode').addEventListener('click',()=>{if(!authBusy)setAuthMode('login');});
+    $('account-register-mode').addEventListener('click',()=>{if(!authBusy)setAuthMode('register');});
+    $('account-form').addEventListener('submit',async e=>{
+       e.preventDefault();if(isLoading||authBusy)return;const p=$('account-password'),confirm=$('account-confirm');
+       if(authMode==='register'&&p.value!==confirm.value){$('account-message').textContent='Passwords do not match.';confirm.focus();return;}
+       authBusy=true;$('account-submit').disabled=true;
+       try{await accountRequest('/account/'+authMode,{method:'POST',body:JSON.stringify({username:$('account-name').value.trim(),password:p.value})});
+          if(await refreshAccount(true)){entryPrompt=false;$('account-dialog').close();userInput()?.focus();}}
+       catch(err){$('account-message').textContent=err.message;}
+       finally{p.value='';confirm.value='';authBusy=false;$('account-submit').disabled=false;}
+    });
+    $('account-logout').addEventListener('click',async()=>{if(authBusy)return;authBusy=true;try{await accountRequest('/account/logout',{method:'POST'});if(await refreshAccount(true)){$('account-dialog').close();showAccountDialog(true);}}catch(e){$('account-message').textContent=e.message;}finally{authBusy=false;}});
+    $('account-memory').addEventListener('change',async()=>{try{await accountRequest('/account/memory',{method:'POST',body:JSON.stringify({enabled:$('account-memory').checked})});await refreshAccount();}catch(e){$('account-message').textContent=e.message;$('account-memory').checked=!!accountState?.memory_enabled;}});
+    $('account-clear-memory').addEventListener('click',async()=>{if(confirm('Clear your saved memory?'))try{await accountRequest('/memory/clear',{method:'POST',body:'{}'});$('account-message').textContent='Memory cleared.';}catch(e){$('account-message').textContent=e.message;}});
+    refreshAccount(true).then(ok=>{if(!ok)return;if(accountsAvailable&&!accountState&&!guestChosen())showAccountDialog(true);else if(!accountState)applyGuestProfile();});
+}
 
-function buildWelcomeHTML(){
-    return `<div id="welcome" style="display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;gap:16px;text-align:center;padding:20px">
-        <div class="welcome-icon">🐼</div>
-        <h2 id="hero-title" style="font-family:'Comfortaa',cursive;font-size:38px;color:var(--black)">Panda AI</h2>
-        <p style="color:var(--muted);font-size:14px;max-width:440px;line-height:1.7">Real-time AI · Deep Search · IST-aware · 🖼️ Image · 🎥 Video · 🎵 Audio 🎋</p>
-        <div id="weather-widget" onclick="loadWeather()" title="Click to refresh"
-             style="background:var(--glass-bg);backdrop-filter:var(--glass-blur);border:1.5px solid var(--glass-border);border-radius:18px;padding:14px 22px;display:flex;align-items:center;gap:16px;cursor:pointer;position:relative;min-width:210px;box-shadow:var(--glass-shadow)">
-            <div class="w-emoji" id="w-emoji">🌡️</div>
-            <div class="w-info">
-                <div class="w-temp" id="w-temp">--°C</div>
-                <div class="w-desc" id="w-desc">Loading...</div>
-                <div class="w-city" id="w-city">📍 Detecting...</div>
-            </div>
-        </div>
-        <div class="web-badge">🌐 Deep Search · 🖼️ CF Image · 🎥 Pexels · 🎵 Pixabay</div>
-        <div class="chips">
-            <div class="chip" onclick="quickSend(this)">Today's IPL score 🏏</div>
-            <div class="chip" onclick="quickSend(this)">Write Python code 🐍</div>
-            <div class="chip" onclick="quickSend(this)">Latest India news 📰</div>
-            <div class="chip" onclick="quickSend(this)">Tell me a fun fact 🎯</div>
-        </div>
-    </div>`;
+function clearAdmin(){for(const id of ['admin-stats','admin-providers','admin-feedback','admin-users','admin-message'])if($(id))$(id).replaceChildren();}
+function adminTable(host,headers,rows){host.replaceChildren();if(!rows.length){host.textContent='No records yet.';return;}
+    const table=document.createElement('table');table.className='admin-table';const head=document.createElement('thead'),tr=document.createElement('tr');for(const h of headers){const th=document.createElement('th');th.textContent=h;tr.append(th);}head.append(tr);table.append(head);const body=document.createElement('tbody');for(const row of rows){const line=document.createElement('tr');for(const value of row){const td=document.createElement('td');if(value instanceof Node)td.append(value);else td.textContent=value??'';line.append(td);}body.append(line);}table.append(body);host.append(table);
 }
+async function loadAdmin(){if(accountState?.role!=='admin')return;const host=$('admin-message');host.textContent='Loading dashboard…';try{const d=await accountRequest('/admin/overview');if(accountState?.role!=='admin')return;clearAdmin();host.textContent='Reporting period: '+d.month+' · IST';
+    for(const [label,value] of [['Total accounts',d.total_users],['Enabled accounts',d.active_users],['Guest sessions today',d.guest_sessions_today],['Tracked calls today',d.providers.reduce((n,p)=>n+p.daily,0)]]){const c=document.createElement('div');c.className='admin-card';const caption=document.createElement('span');caption.textContent=label;const v=document.createElement('strong');v.textContent=value;c.append(caption,v);$('admin-stats').append(c);}
+    adminTable($('admin-providers'),['Provider','Operation','Slot','Today','Month','2xx (month)','Other/failures (month)'],d.providers.map(p=>[p.provider,p.operation,p.slot,p.daily,p.monthly,p.success,p.failure]));
+    adminTable($('admin-feedback'),['Rating','Responses'],d.feedback.map(f=>[f.rating,f.total]));
+    adminTable($('admin-users'),['Username','Role','Status','Action'],d.users.map(u=>{const b=document.createElement('button');b.type='button';b.className='admin-inline-button';b.textContent=u.enabled?'Disable':'Enable';b.disabled=u.role==='admin';b.onclick=async()=>{if(!confirm((u.enabled?'Disable ':'Enable ')+u.username+'?'))return;b.disabled=true;try{await accountRequest('/admin/users/'+encodeURIComponent(u.id),{method:'PATCH',body:JSON.stringify({enabled:!u.enabled})});await loadAdmin();}catch(e){host.textContent=e.message;b.disabled=false;}};return [u.username,u.role,u.enabled?'Enabled':'Disabled',b];}));
+}catch(e){clearAdmin();host.textContent=e.message;}}
+
+// Single source: the initial HTML welcome markup is reused for all chat states.
+const initialWelcomeMarkup = document.getElementById('welcome').outerHTML;
+function buildWelcomeHTML(){ return initialWelcomeMarkup; }
 
 function newChat(){
     showChat();
-    const box=chatBox();if(box)box.innerHTML=buildWelcomeHTML();setHeroTitle();startSession();pendingFiles=[];updateFilePreview();userInput()&&userInput().focus();sidebarEl()&&sidebarEl().classList.remove('open');setTimeout(loadWeather,600);
+    const box=chatBox();if(box){box.innerHTML=buildWelcomeHTML();box.scrollTop=0;}setHeroTitle();startSession();pendingFiles=[];updateFilePreview();userInput()&&userInput().focus();sidebarEl()&&sidebarEl().classList.remove('open');setTimeout(loadWeather,600);
 }
 
 // ════════════════════════════════════════
@@ -970,6 +967,7 @@ function switchView(viewId){
     if(targetView){
         targetView.style.display = 'flex';
     }
+    const composer=$('chat-footer');if(composer)composer.hidden=viewId!=='chat-container';
     
     // Update active tab button states
     document.querySelectorAll('.tab-btn').forEach(btn => {
@@ -983,7 +981,8 @@ function switchView(viewId){
     const titleEl = $('topbar-title');
     if(titleEl){
         const labelMap = {
-            'chat-container': 'New Chat',
+            'chat-container': currentSession?.title || 'New Chat',
+            'admin-container': 'Admin Dashboard',
             'mail-container': '✉️ Panda Mail',
             'pad-container': '📝 Panda Pad',
             'study-container': '🎓 Study Buddy'
@@ -1130,7 +1129,8 @@ async function loadPad(){
 
 // ──── STUDY BUDDY ────
 function switchStudyMode(mode){
-    currentStudyMode = mode;
+    const previous = $('study-results');
+    if(previous) previous.style.display = 'none';
     const tutorBtn = $('study-mode-tutor');
     const summaryBtn = $('study-mode-summary');
     const tutorForm = $('study-tutor-form');
@@ -1250,21 +1250,13 @@ function copyStudyResult(){
 // Reads widget_type from /chat response and calls correct renderer.
 // ============================================================
 
-async function handleWidgetResponse(data) {
-  // data is the full JSON object from POST /chat
-  // data.widget_type is "map", "chart", or null
-  // data.widget_query is the extracted location or data description
-
-  if (!data.widget_type || !data.widget_query) return;
-
-  if (data.widget_type === 'map') {
-    await renderMapWidget(data.widget_query);
-  } else if (data.widget_type === 'chart') {
-    await renderChartWidget(data.widget_query);
-  }
+async function handleWidgetResponse(data,row,live) {
+  const parent=row?.querySelector('.msg-content');
+  if (!parent || !data.widget_type || (!data.widget_data && (live || !data.widget_query))) return;
+  if (data.widget_type==='map') return await renderMapWidget(data.widget_query,data.widget_data,parent,data.feedback_token);
+  if (data.widget_type==='chart') return await renderChartWidget(data.widget_query,data.widget_data,parent,data.feedback_token);
 }
 
-// ============================================================
 // FEATURE 1 - MAP WIDGET using Leaflet.js
 // ============================================================
 
@@ -1272,24 +1264,23 @@ async function handleWidgetResponse(data) {
 // Leaflet throws an error if you try to re-initialize a container
 // that already has a map attached. This prevents that.
 const _activeMaps = {};
+let visualSequence = 0;
 
-async function renderMapWidget(locationQuery) {
+async function renderMapWidget(locationQuery,data,parentContainer,feedbackToken=null) {
   try {
-    // Step 1: call backend to resolve coordinates via Groq
-    const res  = await fetch('/maps/resolve', {
-      method:  'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body:    JSON.stringify({ query: locationQuery }),
-    });
-    const data = await res.json();
-
-    if (data.error) {
-      appendSystemMessage('Map error: ' + data.error);
-      return;
+    if (!data) {
+      const res=await fetch('/maps/resolve', {
+        method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({query:locationQuery,feedback_token:feedbackToken,session_id:sessionId})
+      });
+      data=await res.json();
+      if (!res.ok || data.error) return;
     }
-
+    if (!parentContainer.isConnected) return;
+    parentContainer.style.width='100%';
+    parentContainer.style.minWidth='0';
     // Step 2: create a unique container div with a timestamp-based ID
-    const mapId     = 'map-' + Date.now();
+    const mapId     = 'map-' + (++visualSequence);
     const container = document.createElement('div');
     container.id    = mapId;
     container.className = 'map-widget-container';
@@ -1300,35 +1291,6 @@ async function renderMapWidget(locationQuery) {
     container.style.borderRadius = '8px';
     container.style.boxShadow    = '0 2px 8px rgba(0,0,0,0.1)';
 
-    // Step 3: DEFENSIVE - append container to the last AI message bubble in chat
-    // Try multiple selectors to handle different message structure variations
-    let parentContainer = null;
-    
-    // Try 1: Find the last msg-row with class 'ai' (correct selector)
-    parentContainer = document.querySelector('.msg-row.ai:last-child');
-    
-    // Try 2: Fallback - find last msg-row regardless of role
-    if (!parentContainer) {
-      const allRows = document.querySelectorAll('.msg-row');
-      if (allRows.length > 0) {
-        parentContainer = allRows[allRows.length - 1];
-      }
-    }
-    
-    // Try 3: Fallback - use chat-box if no message rows found
-    if (!parentContainer) {
-      parentContainer = chatBox();
-    }
-    
-    // Final safety check - if still null, create a wrapper
-    if (!parentContainer) {
-      console.warn('renderMapWidget: Could not find message container. Creating fallback wrapper.');
-      parentContainer = document.createElement('div');
-      parentContainer.style.padding = '10px';
-      document.body.appendChild(parentContainer);
-    }
-    
-    // Append the map container
     parentContainer.appendChild(container);
 
     // Step 4: destroy any existing map on same ID (safety)
@@ -1346,9 +1308,11 @@ async function renderMapWidget(locationQuery) {
     }).addTo(map);
 
     // Add marker with popup
+    const popup=document.createElement('div');
+    popup.textContent=[data.label,data.description].filter(Boolean).join(' — ');
     L.marker([data.lat, data.lon])
       .addTo(map)
-      .bindPopup('<b>' + data.label + '</b><br>' + (data.description || ''))
+      .bindPopup(popup)
       .openPopup();
 
     // Step 6: CRITICAL FIX - Call invalidateSize() to fix mobile rendering
@@ -1362,6 +1326,7 @@ async function renderMapWidget(locationQuery) {
     // Store instance reference
     _activeMaps[mapId] = map;
     console.log('Map rendered successfully:', mapId);
+    return data;
 
   } catch (err) {
     console.error('Map render error:', err);
@@ -1387,23 +1352,21 @@ const CHART_COLORS = [
   'rgba(255, 159, 64, 0.7)',
 ];
 
-async function renderChartWidget(dataQuery) {
+async function renderChartWidget(dataQuery,data,parentContainer,feedbackToken=null) {
   try {
-    // Step 1: call backend to generate chart data via Groq
-    const res  = await fetch('/charts/render', {
-      method:  'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body:    JSON.stringify({ query: dataQuery }),
-    });
-    const data = await res.json();
-
-    if (data.error) {
-      appendSystemMessage('Chart error: ' + data.error);
-      return;
+    if (!data) {
+      const res=await fetch('/charts/render', {
+        method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({query:dataQuery,feedback_token:feedbackToken,session_id:sessionId})
+      });
+      data=await res.json();
+      if (!res.ok || data.error) return;
     }
-
+    if (!parentContainer.isConnected) return;
+    parentContainer.style.width='100%';
+    parentContainer.style.minWidth='0';
     // Step 2: create canvas element with unique timestamp ID
-    const chartId = 'chart-' + Date.now();
+    const chartId = 'chart-' + (++visualSequence);
     const canvas  = document.createElement('canvas');
     canvas.id     = chartId;
     canvas.className = 'chart-widget-container';
@@ -1412,35 +1375,6 @@ async function renderChartWidget(dataQuery) {
     canvas.style.marginTop  = '10px';
     canvas.style.minHeight = '200px';
 
-    // Step 3: DEFENSIVE - append canvas to last AI message bubble
-    // Try multiple selectors to handle different message structure variations
-    let parentContainer = null;
-    
-    // Try 1: Find the last msg-row with class 'ai' (correct selector)
-    parentContainer = document.querySelector('.msg-row.ai:last-child');
-    
-    // Try 2: Fallback - find last msg-row regardless of role
-    if (!parentContainer) {
-      const allRows = document.querySelectorAll('.msg-row');
-      if (allRows.length > 0) {
-        parentContainer = allRows[allRows.length - 1];
-      }
-    }
-    
-    // Try 3: Fallback - use chat-box if no message rows found
-    if (!parentContainer) {
-      parentContainer = chatBox();
-    }
-    
-    // Final safety check - if still null, create a wrapper
-    if (!parentContainer) {
-      console.warn('renderChartWidget: Could not find message container. Creating fallback wrapper.');
-      parentContainer = document.createElement('div');
-      parentContainer.style.padding = '10px';
-      document.body.appendChild(parentContainer);
-    }
-    
-    // Append the canvas
     parentContainer.appendChild(canvas);
 
     // Step 4: destroy previous chart on same canvas (safety)
@@ -1453,7 +1387,7 @@ async function renderChartWidget(dataQuery) {
       return {
         label:           ds.label,
         data:            ds.data,
-        backgroundColor: CHART_COLORS[index % CHART_COLORS.length],
+        backgroundColor: data.chart_type==='pie' ? CHART_COLORS : CHART_COLORS[index % CHART_COLORS.length],
         borderColor:     CHART_COLORS[index % CHART_COLORS.length].replace('0.7', '1'),
         borderWidth:     1,
       };
@@ -1484,6 +1418,7 @@ async function renderChartWidget(dataQuery) {
 
     _activeCharts[chartId] = chart;
     console.log('Chart rendered successfully:', chartId);
+    return data;
 
   } catch (err) {
     console.error('Chart render error:', err);
@@ -1504,13 +1439,21 @@ function appendSystemMessage(text) {
 // EVENT LISTENERS
 // ════════════════════════════════════════
 document.addEventListener('DOMContentLoaded',()=>{
-    checkFirstVisit();
+    wireAccounts();
     sendBtn()&&sendBtn().addEventListener('click',()=>sendMessage());
     const inp=userInput();
     if(inp){inp.addEventListener('input',function(){this.style.height='auto';this.style.height=Math.min(this.scrollHeight,130)+'px';});inp.addEventListener('keydown',function(e){if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();sendMessage();}});inp.focus();}
     $('theme-toggle')&&$('theme-toggle').addEventListener('click',()=>{const cur=document.documentElement.getAttribute('data-theme');const nxt=cur==='dark'?'light':'dark';document.documentElement.setAttribute('data-theme',nxt);localStorage.setItem('pandaTheme',nxt);$('theme-toggle').textContent=nxt==='dark'?'☀️':'🌙';});
     const st=$('sidebar-toggle'),sd=sidebarEl();
-    if(st&&sd){st.addEventListener('click',e=>{e.stopPropagation();sd.classList.toggle('open');});document.addEventListener('click',e=>{if(st&&sd.classList.contains('open')&&!sd.contains(e.target)&&!st.contains(e.target))sd.classList.remove('open');});}
+    if(st&&sd){
+        const syncSidebar=()=>st.setAttribute('aria-expanded',String(sd.classList.contains('open')));
+        const closeSidebar=(returnFocus=false)=>{sd.classList.remove('open');syncSidebar();if(returnFocus)st.focus();};
+        st.addEventListener('click',e=>{e.stopPropagation();sd.classList.toggle('open');syncSidebar();if(sd.classList.contains('open'))$('sidebar-close')?.focus();});
+        $('sidebar-close')?.addEventListener('click',()=>closeSidebar(true));
+        document.addEventListener('click',e=>{if(sd.classList.contains('open')&&!sd.contains(e.target)&&!st.contains(e.target))closeSidebar();});
+        document.addEventListener('keydown',e=>{if(e.key==='Escape'&&sd.classList.contains('open'))closeSidebar(true);});
+        new MutationObserver(syncSidebar).observe(sd,{attributes:true,attributeFilter:['class']});syncSidebar();
+    }
     $('new-chat-btn')&&$('new-chat-btn').addEventListener('click',()=>{newChat();switchView('chat-container');});
     $('tasks-btn')&&$('tasks-btn').addEventListener('click',()=>{openModal('tasks-modal');loadTasksList();});
     $('studio-btn')&&$('studio-btn').addEventListener('click',()=>openStudio('image'));
@@ -1539,9 +1482,9 @@ document.addEventListener('DOMContentLoaded',()=>{
     const ub=$('upload-btn'),fi=$('file-input');
     if(ub&&fi){
         ub.addEventListener('click',()=>fi.click());
-        fi.addEventListener('change',e=>{const files=Array.from(e.target.files);if(files.length){pendingFiles=[...pendingFiles,...files];updateFilePreview();const i=userInput();if(i){i.placeholder='Ask about the file...';i.focus();}}});
+        fi.addEventListener('change',e=>{queueUploadFiles(Array.from(e.target.files));fi.value='';});
         const box=chatBox();
-        if(box){box.addEventListener('dragover',e=>{e.preventDefault();box.style.outline='2px dashed var(--accent)';});box.addEventListener('dragleave',()=>{box.style.outline='';});box.addEventListener('drop',e=>{e.preventDefault();box.style.outline='';const files=Array.from(e.dataTransfer.files);if(files.length){pendingFiles=[...pendingFiles,...files];updateFilePreview();}});}
+        if(box){box.addEventListener('dragover',e=>{e.preventDefault();box.style.outline='2px dashed var(--accent)';});box.addEventListener('dragleave',()=>{box.style.outline='';});box.addEventListener('drop',e=>{e.preventDefault();box.style.outline='';queueUploadFiles(Array.from(e.dataTransfer.files));});}
     }
     setTimeout(loadWeather,800);
     setInterval(async()=>{try{const res=await fetch('/tasks/due');const data=await res.json();if(data.tasks&&data.tasks.length&&'Notification'in window){data.tasks.forEach(t=>{if(Notification.permission==='granted')new Notification('🐼 Panda AI Reminder',{body:t.task});});}}catch{}},60000);

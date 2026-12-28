@@ -1,3 +1,4 @@
+from accounts import track_http
 # FILE: orator_handler.py
 # Flask Blueprint for the Panda Orator speech and essay generator.
 # Follows the same pattern as study_routes.py and mail_routes.py.
@@ -6,6 +7,7 @@
 from flask import Blueprint, request, jsonify
 import requests as _req
 import os
+from model_config import GROQ_REASONING_MODEL
 
 orator_bp = Blueprint("orator", __name__)
 
@@ -118,16 +120,17 @@ def generate_oration():
         if not key:
             return jsonify({"error": "GROQ_API_KEY_1 not set"}), 500
 
-        res = _req.post(
+        res = track_http("Groq", "orator", _req.post,
             "https://api.groq.com/openai/v1/chat/completions",
             headers={
                 "Authorization": f"Bearer {key}",
                 "Content-Type":  "application/json",
             },
             json={
-                "model":       "llama-3.3-70b-versatile",
+                "model":       GROQ_REASONING_MODEL,
                 "messages":    [{"role": "user", "content": prompt}],
-                "max_tokens":  config["max_tokens"],
+                "max_completion_tokens": config["max_tokens"] + 512,
+                "reasoning_effort": "low",
                 "temperature": 0.7,   # higher temp for creative, natural writing
             },
             timeout=30,

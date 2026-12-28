@@ -45,6 +45,8 @@ import sys
 import os
 from datetime import datetime, timedelta, date
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from urllib.parse import quote, urlsplit
+from visual_requests import requested_unit, reference_measurement, reference_claims, comparison_subjects as _comparison_subjects
 
 # ── Fix: Add user's local site-packages to sys.path for gnews ──
 sys.path.append(os.path.expanduser("~/.local/lib/python3.12/site-packages"))
@@ -888,12 +890,108 @@ def get_web_search(query: str) -> list:
                 "source": "Google News RSS",
                 "body": "",
             })
+        terms = _reference_terms(cleaned_query)
+        if terms:
+            results = [item for item in results if _relevant(terms, item["summary"])]
         if results:
             return results
     except Exception as exc:
         print(f"Google News RSS error: {exc}")
 
-    # Layer 2: DuckDuckGo Lite
+    return search_reference_pages(cleaned_query, chart=False)
+
+
+def _reference_terms(query):
+    return set(re.findall(r"\w+", query.casefold())) - set(
+        "a an and the what who is are how of in with on to for at by from show me compare "
+        "vs versus latest news today yesterday current recent updates this week explain difference "
+        "between tell give example an please describe define two sentences one how does work".split())
+
+
+def _relevant(terms, text):
+    hits = terms.intersection(re.findall(r"\w+", text.casefold()))
+    return len(hits) >= min(2, len(terms))
+
+
+def _wiki_references(names):
+    """Batch exact title lookups. Never use the search result rank as evidence."""
+    if not names:
+        return []
+    response = requests.get("https://en.wikipedia.org/w/api.php", params={
+        "action": "query", "format": "json", "prop": "extracts|pageprops",
+        "titles": "|".join(names), "exintro": 1, "explaintext": 1, "exlimit": len(names),
+        "redirects": 1, "ppprop": "disambiguation",
+    }, headers={"User-Agent": "PandaAI/9.0 (educational chart references)"}, timeout=REQUEST_TIMEOUT)
+    response.raise_for_status()
+    rows = []
+    for page in response.json()["query"]["pages"].values():
+        title = page.get("title", "")
+        intro = clean_text(page.get("extract") or "", 1400)
+        if not title or not intro or "disambiguation" in page.get("pageprops", {}):
+            continue
+        rows.append(dict(title="Wikipedia: " + title, summary=intro, published="",
+                         source="Wikipedia", body="",
+                         url="https://en.wikipedia.org/wiki/" + quote(title.replace(" ", "_"))))
+    return rows
+
+
+def search_reference_pages(cleaned_query, *, chart=True):
+    """Accept relevant snippets only and continue on empty or unrelated hits."""
+    results = []
+    names = _comparison_subjects(cleaned_query) if chart else []
+    unit = requested_unit(cleaned_query) if chart else ""
+    words = _reference_terms(cleaned_query)
+    covered = set()
+    seen = set()
+
+    def clean_reference(text, limit=650):
+        if chart and text and "|" in text and "\n" in text:
+            # Preserve cells and row boundaries used by the chart verifier.
+            return "\n".join("|".join(clean_text(cell, limit) for cell in line.split("|"))
+                             for line in text.splitlines())[:limit]
+        return clean_text(text, limit)
+
+    def accept(row):
+        title, summary, url = row["title"], row["summary"], row["url"]
+        if not title or not summary or not url or url in seen or not re.match(r"^https?://[^\s<>]+$", url, re.I):
+            return
+        try:
+            host = urlsplit(url).hostname
+            if not host:
+                return
+            row["source"] = row["source"] or host
+        except ValueError:
+            return
+        text = title + " " + summary
+        hits = {name for name in names if re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)", text, re.I)}
+        if names and not hits:
+            return
+        if not names and words and not _relevant(words, text):
+            return
+        if chart:
+            numeric = summary
+            for name in names:
+                numeric = re.sub(re.escape(name), "", numeric, flags=re.I)
+            if not re.search(r"\d", numeric):
+                return
+            measured = {name for name in hits if unit and
+                        (reference_claims(name, summary, unit, cleaned_query)
+                         or reference_measurement(name, summary, unit, cleaned_query))}
+            if unit and not measured:
+                return
+            for name in hits:
+                if unit:
+                    # A year, ranking or model number is not a measurement.
+                    if name in measured:
+                        covered.add(name)
+                elif re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)[^;!?\n]{0,95}\d", summary, re.I):
+                    covered.add(name)
+        seen.add(url)
+        results.append(row)
+
+    def complete():
+        return bool(results) and all(name in covered for name in names)
+
     try:
         from duckduckgo_search import DDGS
 
@@ -911,42 +1009,72 @@ def get_web_search(query: str) -> list:
 
             if not title:
                 continue
-            results.append({
+            accept({
                 "title": title,
-                "summary": clean_text(f"{title}. {snippet}" if snippet else title, 500),
+                "summary": clean_reference(snippet or title),
                 "url": url,
                 "published": "",
-                "source": "DuckDuckGo Lite",
+                "source": "",
                 "body": "",
             })
-        if results:
+        if complete():
             return results
     except ModuleNotFoundError:
         print("DuckDuckGo fallback unavailable: duckduckgo_search is not installed")
     except Exception as exc:
         print(f"DuckDuckGo fallback error: {exc}")
 
-    # Layer 3: googlesearch-python fallback
+    if names:
+        try:
+            for row in _wiki_references([n for n in names if n not in covered]):
+                title = row["title"].removeprefix("Wikipedia: ")
+                amount = reference_measurement(title, row["summary"], unit, cleaned_query)
+                if amount and title.casefold() in {n.casefold() for n in names}:
+                    row["summary"] = f"{title}: {amount} {unit}. " + row["summary"]
+                accept(row)
+            if complete():
+                return results
+        except (requests.RequestException, ValueError, KeyError, AttributeError, TypeError):
+            print("Wikipedia references unavailable")
+
+    # Advanced results supply actual descriptions rather than bare URLs.
     try:
         from googlesearch import search
 
-        for url in search(cleaned_query, num_results=5, stop=5, pause=1.0):
-            results.append({
-                "title": url,
-                "summary": clean_text(url, 300),
-                "url": url,
+        for hit in search(cleaned_query, num_results=5, advanced=True, timeout=REQUEST_TIMEOUT):
+            accept({
+                "title": hit.title or "",
+                "summary": clean_reference(hit.description or ""),
+                "url": hit.url,
                 "published": "",
                 "source": "Google Search",
                 "body": "",
             })
-        if results:
-            return results
     except ModuleNotFoundError:
         print("Google Search fallback unavailable: googlesearch-python is not installed")
     except Exception as exc:
         print(f"Google Search fallback error: {exc}")
 
-    return []
+    # One bounded, metric-specific lookup per missing subject. No Tavily calls.
+    if unit and names and not complete():
+        metric = re.split(r"\bof\b", cleaned_query, maxsplit=1, flags=re.I)[0].strip()
+        if metric and metric != cleaned_query:
+            for name in [n for n in names if n not in covered][:2]:
+                try:
+                    for item in DDGS().text(keywords=f'"{name}" {metric} {unit}',
+                                            backend="lite", max_results=3) or []:
+                        if not isinstance(item, dict):
+                            continue
+                        summary = clean_reference(item.get("body") or "")
+                        if not re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)", summary, re.I):
+                            continue
+                        accept(dict(title=item.get("title") or "", url=item.get("href") or "",
+                                    summary=summary, published="", source="", body=""))
+                        if name in covered:
+                            break
+                except Exception:
+                    print("Targeted reference unavailable")
+    return results
 
 
 def search(query: str, enrich_articles: bool = True) -> str:
