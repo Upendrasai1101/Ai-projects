@@ -1,9 +1,11 @@
+from accounts import track_http
 # FILE: modules/study/study_routes.py
 
 from flask import Blueprint, request, jsonify
 from user_profile import get_user_profile   # V8.3 — already exists
 import requests as _req
 import os
+from model_config import GROQ_REASONING_MODEL
 
 study_bp = Blueprint("study", __name__)
 
@@ -57,14 +59,15 @@ Provide a clear, structured explanation:
         if not key:
             return jsonify({"error": "GROQ_API_KEY_1 not set"}), 500
 
-        res = _req.post(
+        res = track_http("Groq", "study", _req.post,
             "https://api.groq.com/openai/v1/chat/completions",
             headers={"Authorization": f"Bearer {key}",
                      "Content-Type": "application/json"},
             json={
-                "model":       "llama-3.3-70b-versatile",
+                "model":       GROQ_REASONING_MODEL,
                 "messages":    [{"role": "user", "content": prompt}],
-                "max_tokens":  600,
+                "max_completion_tokens": 1280,
+                "reasoning_effort": "low",
                 "temperature": 0.4,
             },
             timeout=25,
@@ -126,14 +129,15 @@ Requirements:
         if not key:
             return jsonify({"error": "GROQ_API_KEY_1 not set"}), 500
 
-        res = _req.post(
+        res = track_http("Groq", "study", _req.post,
             "https://api.groq.com/openai/v1/chat/completions",
             headers={"Authorization": f"Bearer {key}",
                      "Content-Type": "application/json"},
             json={
-                "model":       "llama-3.3-70b-versatile",
+                "model":       GROQ_REASONING_MODEL,
                 "messages":    [{"role": "user", "content": prompt}],
-                "max_tokens":  700,
+                "max_completion_tokens": 1536,
+                "reasoning_effort": "low",
                 "temperature": 0.3,
             },
             timeout=25,
