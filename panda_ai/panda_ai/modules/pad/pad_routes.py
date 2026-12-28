@@ -3,6 +3,7 @@
 from flask import Blueprint, request, jsonify
 from user_profile import get_user_id       # V8.3 session UID — already exists
 import os
+import tempfile
 
 pad_bp  = Blueprint("pad", __name__)
 PAD_DIR = "user_pads"
@@ -30,7 +31,7 @@ def load_pad():
                 return jsonify({"notes": f.read()})
         return jsonify({"notes": ""})
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return jsonify({"error": "Notepad unavailable. Please try again."}), 500
 
 
 @pad_bp.route("/save", methods=["POST"])
@@ -44,9 +45,20 @@ def save_pad():
     Response:     { "status": "saved" }
     """
     try:
-        notes = request.get_json(force=True).get("notes", "")
-        with open(_pad_path(), "w", encoding="utf-8") as f:
-            f.write(notes)
+        body = request.get_json(silent=True)
+        notes = body.get("notes") if isinstance(body,dict) else None
+        if not isinstance(notes,str) or len(notes)>100000:
+            return jsonify(error="Invalid or oversized note."),400
+        path=_pad_path()
+        tmp=None
+        try:
+            with tempfile.NamedTemporaryFile(mode="w",encoding="utf-8",dir=PAD_DIR,delete=False) as f:
+                tmp=f.name
+                f.write(notes)
+            os.replace(tmp,path)
+            tmp=None
+        finally:
+            if tmp and os.path.exists(tmp): os.unlink(tmp)
         return jsonify({"status": "saved"})
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return jsonify({"error": "Notepad unavailable. Please try again."}), 500
