@@ -1,152 +1,57 @@
-name: Sync Panda AI V8.6 to Hugging Face
+name: Panda AI V9 - source verification only
 
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - 'panda_ai/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
-  sync:
+  verify-source:
     runs-on: ubuntu-latest
-
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: panda_ai/panda_ai
     steps:
-      - name: Checkout GitHub repo
+      - name: Check out source
         uses: actions/checkout@v4
         with:
-          fetch-depth: 0
-          lfs: true
-
-      - name: Sync files to HF Space
-        env:
-          HF_TOKEN: ${{ secrets.HF_TOKEN }}
-          SECRET_KEY: ${{ secrets.SECRET_KEY }}
+          persist-credentials: false
+      - name: Check release manifest and private runtime exclusions
+        shell: bash
         run: |
-          git config --global user.email "upendrasai1101@gmail.com"
-          git config --global user.name "Upendrasai Chaturvedula"
+          python3 - <<'PY'
+          from hashlib import sha256
+          from pathlib import Path
+          import re
+          import subprocess
 
-          # Clone HF Space
-          git clone https://Upendrasai:${HF_TOKEN}@huggingface.co/spaces/Upendrasai/Panda-AI-Official hf_space
-
-          # Clear old files (preserve .git)
-          cd hf_space
-          find . -mindepth 1 -not -path './.git*' -delete
-          cd ..
-
-          # Smart path detection
-          echo "=== Repo structure ==="
-          find panda_ai -maxdepth 3 -type f | sort | head -30
-
-          if [ -f "panda_ai/app.py" ]; then
-            SOURCE="panda_ai"
-            echo "✅ Source: panda_ai/"
-          elif [ -f "panda_ai/panda_ai/app.py" ]; then
-            SOURCE="panda_ai/panda_ai"
-            echo "✅ Source: panda_ai/panda_ai/"
-          else
-            echo "❌ app.py not found!"
-            find . -name "app.py" 2>/dev/null
-            exit 1
-          fi
-
-          # ── Backend files (REQUIRED) ──
-          REQUIRED_FILES="app.py search_tool.py file_processor.py memory.py media_generator.py user_profile.py requirements.txt Dockerfile maps_handler.py charts_handler.py canvas_handler.py orator_handler.py"
-          for f in $REQUIRED_FILES; do
-            if [ -f "$SOURCE/$f" ]; then
-              cp "$SOURCE/$f" hf_space/
-              echo "✅ $f"
-            else
-              echo "⚠️  Missing: $f (check repo)"
-            fi
-          done
-
-          # ── Frontend files ──
-          for f in index.html script.js; do
-            if [ -f "$SOURCE/$f" ]; then
-              cp "$SOURCE/$f" hf_space/
-              echo "✅ $f"
-            else
-              echo "⚠️  Missing frontend: $f"
-            fi
-          done
-
-          # ── V8.5 Canvas static assets ──
-          mkdir -p hf_space/static/js/
-          cp "$SOURCE/static/js/canvas.js" hf_space/static/js/ 2>/dev/null || true
-          echo "✅ static/js/canvas.js (Canvas Drawing Board)"
-
-          # ── memory.json — 3-way safe handling ──
-          if [ -f "$SOURCE/memory.json" ]; then
-            cp "$SOURCE/memory.json" hf_space/memory.json
-            echo "✅ memory.json (from repo)"
-          elif [ -f "hf_space/memory.json" ]; then
-            echo "ℹ️  memory.json preserved (HF live data)"
-          else
-            cat > hf_space/memory.json << 'MEMEOF'
-          {
-            "name": "Upendrasai",
-            "education": "Final-year MCA student, B.Sc Computer Science graduate",
-            "role": "MCA Student and Developer",
-            "job_target": "Java Developer or Full-Stack Developer",
-            "location_preference": "Hyderabad or Bangalore",
-            "skills": "Java, Python, Flask, Full-Stack Development",
-            "project": "Panda AI V8.6 Studio — Multi-Widget Engine",
-            "modules": "Maps (Leaflet), Charts (Chart.js), Canvas Drawing, Panda Orator (Groq AI Speech/Essay Engine)",
-            "srh_2026_fact": "T. Natarajan is NOT in SRH squad for IPL 2026",
-            "ipl_note": "Always verify IPL 2026 squad from live search"
-          }
-          MEMEOF
-            echo "✅ memory.json created (default)"
-          fi
-
-          # ── tasks.json — never overwrite live data ──
-          if [ ! -f "hf_space/tasks.json" ]; then
-            echo "[]" > hf_space/tasks.json
-            echo "✅ tasks.json created (empty)"
-          else
-            echo "ℹ️  tasks.json preserved"
-          fi
-
-          # ── README ──
-          for readme in readme.md README.md Readme.md; do
-            if [ -f "$SOURCE/$readme" ]; then
-              cp "$SOURCE/$readme" hf_space/README.md
-              echo "✅ README: $readme"
-              break
-            fi
-          done
-
-          # ── Module routes (V8.4 tools) ──
-          echo "=== Syncing V8.4 Modules ==="
-          if [ -d "$SOURCE/modules" ]; then
-            cp -r "$SOURCE/modules" hf_space/
-            echo "✅ modules/ (recursively copied)"
-          fi
-
-          # ── Fail-safe checks ──
-          echo ""
-          echo "=== HF Space contents ==="
-          ls -lah hf_space/
-          echo ""
-
-          [ -f "hf_space/app.py" ]            || { echo "❌ app.py missing!"; exit 1; }
-          [ -f "hf_space/search_tool.py" ]    || { echo "❌ search_tool.py missing!"; exit 1; }
-          [ -f "hf_space/file_processor.py" ] || { echo "❌ file_processor.py missing!"; exit 1; }
-          [ -f "hf_space/memory.py" ]         || { echo "❌ memory.py missing!"; exit 1; }
-          [ -f "hf_space/media_generator.py" ] || { echo "❌ media_generator.py missing!"; exit 1; }
-          [ -f "hf_space/user_profile.py" ]   || { echo "❌ user_profile.py missing!"; exit 1; }
-
-          # ── Commit and push ──
-          cd hf_space
-          git add -A
-          CHANGED=$(git diff --staged --stat)
-          if [ -z "$CHANGED" ]; then
-            echo "ℹ️  No changes to sync."
-          else
-            echo "Changes:"
-            echo "$CHANGED"
-            git commit -m "V8.6: Integration of Panda Orator Module & Core AI Speech Engine [$(git -C .. rev-parse --short HEAD)]"
-            git push https://Upendrasai:${HF_TOKEN}@huggingface.co/spaces/Upendrasai/Panda-AI-Official main
-            echo "✅ Push successful!"
-          fi
+          root = Path.cwd().resolve()
+          manifest = root / 'RELEASE_MANIFEST.sha256'
+          expected = {}
+          for line in manifest.read_text(encoding='utf-8-sig').splitlines():
+              if not line.strip() or line.startswith('#'):
+                  continue
+              digest, name = line.split('  ', 1)
+              path = root / name
+              if (not re.fullmatch(r'[0-9a-f]{64}', digest)
+                  or name in expected or path.resolve() != path
+                  or not path.is_relative_to(root) or not path.is_file()):
+                  raise SystemExit('Invalid source manifest entry')
+              if sha256(path.read_bytes()).hexdigest() != digest:
+                  raise SystemExit('Source integrity mismatch: ' + name)
+              expected[name] = digest
+          if len(expected) != 43:
+              raise SystemExit('Unexpected release manifest file count')
+          tracked = subprocess.check_output(['git', 'ls-files', '-z', '--', '.']).decode().split('\0')
+          forbidden_dirs = {'user_pads', 'user_memories', 'uploads', '__pycache__', '.venv', 'venv'}
+          forbidden_names = {'memory.json', 'tasks.json', '.env', '.session_secret'}
+          forbidden_suffixes = {'.db', '.sqlite', '.sqlite3', '.pem', '.key'}
+          for name in filter(None, tracked):
+              p = Path(name)
+              if (forbidden_dirs.intersection(p.parts) or p.name in forbidden_names
+                  or p.name.startswith('.env.') or p.suffix.lower() in forbidden_suffixes):
+                  raise SystemExit('Private/runtime path tracked; source review required')
+          print('Verified 43 source files; no detected tracked runtime paths.')
+          PY
