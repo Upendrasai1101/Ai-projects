@@ -1,0 +1,116 @@
+name: Panda AI V9 manual release
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: panda-ai-v9-hf-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Verify exact published V9 source
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --quiet --depth 1 --single-branch --branch panda-ai-v9-deploy https://github.com/Upendrasai1101/Ai-projects.git source
+          test "$(git -C source rev-parse HEAD)" = "58a5bb8aad1f94e4a536ca987cbb46e5263ae273"
+          test "$(git -C source ls-files | wc -l)" -eq 44
+          cd source
+          printf '%s  %s\n' b9c72018a58ed49b4dd68b6d727a630e9f32782ed527b199b4d9da3fb2281a87 RELEASE_MANIFEST.sha256 | sha256sum -c -
+          sha256sum --quiet -c RELEASE_MANIFEST.sha256
+      - name: Prepare official Hub client
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/panda-hf-sync"
+          "$RUNNER_TEMP/panda-hf-sync/bin/python" -m pip install --disable-pip-version-check --quiet 'huggingface_hub==1.32.0'
+      - name: Configure guest mode and synchronize approved source
+        shell: bash
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/panda-hf-sync/bin/python" - <<'PY'
+          import os, hashlib, pathlib, secrets, subprocess
+          from huggingface_hub import HfApi, CommitOperationAdd, CommitOperationDelete
+
+          repo = "Upendrasai/Panda-AI-Official"
+          rollback = "cb9f39174e19d8a2fb7c5ce52f10243c11e79613"
+          source = pathlib.Path("source")
+          token = os.environ.get("HF_TOKEN")
+          if not token:
+              raise SystemExit("Missing GitHub Actions secret HF_TOKEN. No deployment attempted.")
+          api = HfApi(token=token)
+
+          files = set(subprocess.check_output(
+              ["git", "-C", str(source), "ls-files"], text=True).splitlines())
+          manifest = {}
+          for line in (source / "RELEASE_MANIFEST.sha256").read_text().splitlines():
+              if line.startswith("#") or not line.strip():
+                  continue
+              digest, name = line.split("  ", 1)
+              manifest[name] = digest
+          if len(manifest) != 43 or files != set(manifest) | {"RELEASE_MANIFEST.sha256"}:
+              raise SystemExit("Manifest and tracked source differ.")
+          for name, digest in manifest.items():
+              if hashlib.sha256((source / name).read_bytes()).hexdigest() != digest:
+                  raise SystemExit("Source integrity mismatch.")
+          if api.space_info(repo).sha != rollback:
+              raise SystemExit("Space revision changed; stop to preserve rollback.")
+          if api.get_space_runtime(repo).hardware != "cpu-basic":
+              raise SystemExit("Space is not on approved free CPU Basic hardware.")
+          existing = set(api.list_repo_files(repo, repo_type="space", revision=rollback))
+          legacy = {
+              "memory.json", "tasks.json",
+              "modules/mail/__pycache__/mail_prompts.cpython-314.pyc",
+              "modules/mail/__pycache__/mail_routes.cpython-314.pyc",
+              "modules/pad/__pycache__/pad_routes.cpython-314.pyc",
+              "modules/study/__pycache__/study_routes.cpython-314.pyc",
+          }
+          extra = existing - files - {".gitattributes"}
+          if extra - legacy:
+              raise SystemExit("Unexpected Space paths; no deployment attempted.")
+          settings = {
+              "PANDA_GUEST_ONLY": "1",
+              "PANDA_DATABASE_PATH": "/app/data/panda_guest.sqlite3",
+              "PANDA_REQUIRE_AUTH": "1",
+              "PANDA_SECURE_COOKIES": "1",
+              "PANDA_GUEST_LIMIT": "10",
+              "PANDA_PUBLIC_ORIGIN": "https://upendrasai-panda-ai-official.hf.space",
+          }
+          variables = api.get_space_variables(repo)
+          secret_names = set(api.get_space_secrets(repo))
+          if "PANDA_DATABASE_URL" in variables or "PANDA_DATABASE_URL" in secret_names:
+              raise SystemExit("Production database configuration exists; stop.")
+          if "SECRET_KEY" in variables or set(settings) & secret_names:
+              raise SystemExit("Conflicting Space settings; stop.")
+          if "SECRET_KEY" not in secret_names:
+              api.add_space_secret(repo, key="SECRET_KEY", value=secrets.token_urlsafe(48))
+          for key, value in settings.items():
+              if key not in variables or variables[key].value != value:
+                  api.add_space_variable(repo, key=key, value=value)
+          variables = api.get_space_variables(repo)
+          if any(key not in variables or variables[key].value != value for key, value in settings.items()):
+              raise SystemExit("Guest-only settings verification failed.")
+          if "SECRET_KEY" not in api.get_space_secrets(repo):
+              raise SystemExit("Flask session secret missing.")
+          operations = [
+              CommitOperationAdd(path_in_repo=name, path_or_fileobj=source / name)
+              for name in sorted(files)
+          ]
+          operations += [CommitOperationDelete(path_in_repo=name) for name in sorted(extra)]
+          commit = api.create_commit(
+              repo_id=repo, repo_type="space", revision="main", parent_commit=rollback,
+              operations=operations,
+              commit_message="Deploy verified Panda AI V9 guest-only release",
+          )
+          print("Published V9 Space revision:", commit.oid)
+          print("Prior V8.6 revision retained:", rollback)
+          PY
