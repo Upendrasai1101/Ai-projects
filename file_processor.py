@@ -25,7 +25,7 @@ ALLOWED_EXTENSIONS = {
 
 # Vision pool — image analysis
 _VISION_KEYS = [k for k in [
-    os.getenv("GROQ_VISION_KEY_1"),
+    os.getenv("GROQ_API_KEY_1") if os.getenv("PANDA_REQUIRE_AUTH") == "1" else os.getenv("GROQ_VISION_KEY_1"),
 ] if k]
 
 GROQ_CHAT_ENDPOINT = "https://api.groq.com/openai/v1/chat/completions"

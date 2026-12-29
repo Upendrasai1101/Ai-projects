@@ -109,6 +109,12 @@ if app.config['PANDA_REQUIRE_AUTH'] and _db is None:
     raise RuntimeError('Account storage must be configured before production startup.')
 if app.config['PANDA_REQUIRE_AUTH'] and (not _configured_secret or not app.config['SESSION_COOKIE_SECURE']):
     raise RuntimeError('Production requires secure session configuration.')
+# Hosted full mode supports browsers' partitioned cross-site iframe sessions.
+# Direct and embedded pages use separate cookie partitions; local HTTP stays unchanged.
+if app.config['PANDA_REQUIRE_AUTH'] and app.config['SESSION_COOKIE_SECURE'] and not app.config['PANDA_GUEST_ONLY']:
+    app.config.update(SESSION_COOKIE_NAME='__Host-panda_session_v9',
+                      SESSION_COOKIE_PARTITIONED=True, SESSION_COOKIE_SAMESITE='None',
+                      SESSION_COOKIE_PATH='/', SESSION_COOKIE_DOMAIN=None)
 
 @app.before_request
 def restrict_guest_only_routes():
@@ -183,6 +189,9 @@ GROQ_KEYS = [
     os.getenv("GROQ_API_KEY_8"),
 ]
 GROQ_KEYS = [k for k in GROQ_KEYS if k is not None]
+# Hosted production uses only the authorized primary account; never switch accounts for quota.
+if app.config["PANDA_REQUIRE_AUTH"]:
+    GROQ_KEYS = [k for k in [os.getenv("GROQ_API_KEY_1")] if k]
 print(f"✅ Groq keys loaded: {len(GROQ_KEYS)} key(s)")
 
 # ── V8.2: Keep Groq key availability for audio/video transcription ──────
@@ -712,7 +721,12 @@ def health():
     today = date.today()
     return jsonify({
         "status":           "ok",
-        "version":          "8.2",
+        "version":          "9",
+        "guest_only":       False,
+        "accounts":         bool(_db),
+        "storage":          "temporary SQLite" if _db and not _db.postgres else "configured storage",
+        "external_integrations": bool(GROQ_KEYS or OPENROUTER_API_KEY),
+        "tavily_configured": bool(os.getenv("TAVILY_API_KEY1") or os.getenv("TAVILY_API_KEY")),
         "date_ist":         dc["full_date"],
         "time_ist":         dc["time"],
         "week_range":       dc["week_range"],
@@ -1344,6 +1358,8 @@ def tavily_candidates():
     global _rotation_index
     slots = [os.getenv(f"TAVILY_API_KEY{i}", "").strip() for i in range(1, 4)]
     slots[0] = slots[0] or os.getenv("TAVILY_API_KEY", "").strip()
+    if app.config["PANDA_REQUIRE_AUTH"]:
+        slots = slots[:1]
     with _rotation_lock:
         for key, until in list(_invalid_keys.items()):
             if key not in slots or until <= time.monotonic():

@@ -1084,6 +1084,7 @@
   </div>
   <footer id="chat-footer">
     <p id="guest-only-notice" hidden role="status" style="font-size:12px;color:var(--muted);padding:8px 12px">Guest-only mode: temporary session data may be lost during restarts or rebuilds. Do not enter sensitive personal information. Accounts, AI Chat, Live Search and external integrations are unavailable. Local project information and supplied chart values are available.</p>
+    <p id="temporary-storage-notice" style="font-size:11px;color:var(--muted);padding:2px 12px;text-align:center">Temporary storage: accounts, chats and files may be lost on restarts or rebuilds.</p>
     <div id="file-preview"></div>
     <div class="search-options">
       <select id="search-mode" aria-label="Search mode" onchange="document.getElementById('answer-mode').hidden=this.value!=='live';document.getElementById('mode-description').textContent=this.value==='live'?'Searches the web for this question.':'Uses chat context.'">
@@ -1130,7 +1131,7 @@
       <label>Username <input id="account-name" name="username" autocomplete="username" required minlength="3" maxlength="32" placeholder="Your username"></label>
       <label>Password <input id="account-password" name="password" type="password" autocomplete="current-password" required maxlength="128" placeholder="Your password"></label>
       <label id="account-confirm-label" hidden>Confirm password <input id="account-confirm" type="password" autocomplete="new-password" maxlength="128" placeholder="Repeat password"></label>
-      <p id="account-register-hint" class="account-muted" hidden>Choose a password of at least 15 characters. Account conversations are saved on the server.</p>
+      <p id="account-register-hint" class="account-muted" hidden>Choose a password of at least 15 characters. Account conversations use temporary server storage and may be lost on restart.</p>
       <button class="account-action" id="account-submit" type="submit">Sign in</button>
       <p id="account-entry-limits" class="account-muted" style="text-align:center"></p>
     </form>

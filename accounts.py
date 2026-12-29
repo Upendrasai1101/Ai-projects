@@ -182,7 +182,9 @@ def init_accounts(app, db=None):
         if request.method in ('POST','PUT','PATCH','DELETE'):
             origin=request.headers.get('Origin')
             allowed=current_app.config.get('PANDA_PUBLIC_ORIGIN',request.host_url.rstrip('/'))
-            if origin and origin != allowed: return error('Cross-origin write rejected.',403)
+            # Partitioned cookies use SameSite=None: require the app's exact Origin on writes.
+            if origin != allowed and (origin is not None or current_app.config.get('SESSION_COOKIE_PARTITIONED')):
+                return error('Cross-origin write rejected.',403)
             if request.headers.get('Sec-Fetch-Site')=='cross-site': return error('Cross-site write rejected.',403)
         if not store():
             if current_app.config.get('PANDA_REQUIRE_AUTH'): return error('Account service unavailable.',503)
