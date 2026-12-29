@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="320" viewBox="0 0 1200 320" role="img" aria-labelledby="title desc">
+  <title id="title">Panda AI V9</title>
+  <desc id="desc">A forest-green banner with an animated original panda mascot, celebrating Panda AI's search, document understanding and workspace features.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#102d21"/><stop offset="1" stop-color="#214f37"/></linearGradient>
+    <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#e7f2e6"/><stop offset="1" stop-color="#b4d6bb"/></linearGradient>
+    <radialGradient id="glow"><stop stop-color="#86c29d" stop-opacity=".22"/><stop offset="1" stop-color="#86c29d" stop-opacity="0"/></radialGradient>
+    <pattern id="grid" width="42" height="42" patternUnits="userSpaceOnUse"><path d="M42 0H0V42" stroke="#d9f2e2" stroke-opacity=".065" fill="none"/></pattern>
+    <style>
+      .mascot{animation:float 4.5s ease-in-out infinite;transform-origin:980px 164px}
+      .spark{animation:glimmer 3.5s ease-in-out infinite;transform-box:fill-box;transform-origin:center}
+      .spark:nth-of-type(2){animation-delay:1.2s}
+      .orbit{animation:orbit 15s linear infinite;transform-origin:980px 161px}
+      .blink{animation:blink 6s linear infinite;transform-box:fill-box;transform-origin:center}
+      @keyframes float{0%,100%{transform:translateY(0)}50%{transform:translateY(-8px)}}
+      @keyframes glimmer{0%,100%{opacity:.45;transform:scale(.9)}50%{opacity:1;transform:scale(1.1)}}
+      @keyframes orbit{to{transform:rotate(360deg)}}
+      @keyframes blink{0%,45%,49%,100%{transform:scaleY(1)}47%{transform:scaleY(.1)}}
+      @media(prefers-reduced-motion:reduce){.mascot,.spark,.orbit,.blink{animation:none}}
+    </style>
+  </defs>
+  <rect width="1200" height="320" rx="28" fill="url(#bg)"/>
+  <rect width="1200" height="320" rx="28" fill="url(#grid)"/>
+  <circle cx="980" cy="160" r="245" fill="url(#glow)"/>
+  <path d="M0 287C245 258 384 330 625 295S1010 263 1200 284V320H0Z" fill="#a6d1ad" opacity=".08"/>
+  <path d="M68 66h42" stroke="#9bd3ac" stroke-width="5" stroke-linecap="round"/>
+  <text x="68" y="112" fill="#a6dcb7" font-family="Segoe UI,Arial,sans-serif" font-size="20" font-weight="650" letter-spacing="3">PANDA AI / V9</text>
+  <text x="64" y="185" fill="#f2f8ef" font-family="Segoe UI,Arial,sans-serif" font-size="64" font-weight="750" letter-spacing="-2">Build. Ask. Explore.</text>
+  <text x="68" y="225" fill="#c1d8c8" font-family="Segoe UI,Arial,sans-serif" font-size="22" font-weight="400">Search · Documents · Intelligent workspace</text>
+  <rect x="68" y="254" width="221" height="38" rx="19" fill="#d9eee0"/>
+  <circle cx="87" cy="273" r="6" fill="#317655"/>
+  <text x="101" y="279" fill="#214b34" font-family="Segoe UI,Arial,sans-serif" font-size="16" font-weight="700">169 local tests passed</text>
+  <g class="orbit" opacity=".72"><circle cx="980" cy="161" r="115" fill="none" stroke="#97cbaa" stroke-opacity=".25" stroke-dasharray="5 14"/><circle cx="980" cy="46" r="5" fill="#c1eac9"/><circle cx="1095" cy="161" r="3.5" fill="#81c298"/></g>
+  <g class="mascot">
+    <rect x="890" y="71" width="180" height="180" rx="49" fill="url(#tile)" stroke="#e0f2df" stroke-width="2"/>
+    <ellipse cx="980" cy="227" rx="58" ry="9" fill="#335640" opacity=".13"/>
+    <circle cx="933" cy="119" r="25" fill="#243b35"/><circle cx="1027" cy="119" r="25" fill="#243b35"/>
+    <ellipse cx="980" cy="166" rx="67" ry="57" fill="#fffdf5"/>
+    <ellipse cx="953" cy="158" rx="19" ry="24" transform="rotate(25 953 158)" fill="#243b35"/>
+    <ellipse cx="1007" cy="158" rx="19" ry="24" transform="rotate(-25 1007 158)" fill="#243b35"/>
+    <g class="blink"><circle cx="955" cy="156" r="7" fill="#fffdf5"/><circle cx="1005" cy="156" r="7" fill="#fffdf5"/><circle cx="956" cy="157" r="3.5" fill="#182d27"/><circle cx="1004" cy="157" r="3.5" fill="#182d27"/></g>
+    <ellipse cx="980" cy="178" rx="10" ry="6" fill="#243b35"/>
+    <path d="M980 183v4m0 0q-8 9-15 2m15-2q8 9 15 2" fill="none" stroke="#243b35" stroke-linecap="round" stroke-width="2.8"/>
+    <ellipse cx="937" cy="184" rx="8" ry="4" fill="#e6a9a0" opacity=".55"/><ellipse cx="1023" cy="184" rx="8" ry="4" fill="#e6a9a0" opacity=".55"/>
+  </g>
+  <g fill="#b7dfbd"><path class="spark" d="M1115 77l5 11 11 5-11 5-5 11-5-11-11-5 11-5z"/><path class="spark" d="M855 208l4 8 8 4-8 4-4 8-4-8-8-4 8-4z"/></g>
+</svg>

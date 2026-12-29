@@ -1,0 +1,136 @@
+name: Panda AI V9 Sync (review pending)
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'panda_ai/**'
+
+jobs:
+  sync:
+    # Intentionally disabled until deployment security review and explicit approval.
+    if: ${{ false }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout GitHub repo
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          lfs: true
+
+      - name: Sync files to HF Space
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          SECRET_KEY: ${{ secrets.SECRET_KEY }}
+        run: |
+          git config --global user.email "upendrasai1101@gmail.com"
+          git config --global user.name "Upendrasai Chaturvedula"
+
+          # Clone HF Space
+          git clone https://Upendrasai:${HF_TOKEN}@huggingface.co/spaces/Upendrasai/Panda-AI-Official hf_space
+
+          # Never delete existing remote files as part of a sync.
+          # Runtime data must not be committed. Refuse a destination containing it.
+          if find hf_space -path 'hf_space/.git' -prune -o \
+            \( -name '.env' -o -name '.env.*' -o -name '*.key' -o -name '*.pem' -o -name '*.p12' -o -name '*.pfx' -o -name '*.sqlite3' -o -name '*.sqlite3-*' -o -name 'memory.json' -o -name 'tasks.json' -o -name 'user_memories' -o -name 'user_pads' -o -name 'uploads' \) -print -quit | grep -q .; then
+            echo "Private runtime artifacts detected. Sync refused; no files deleted."
+            exit 1
+          fi
+
+          # Smart path detection
+          echo "=== Repo structure ==="
+          find panda_ai -maxdepth 3 -type f | sort | head -30
+
+          if [ -f "panda_ai/app.py" ]; then
+            SOURCE="panda_ai"
+            echo "✅ Source: panda_ai/"
+          elif [ -f "panda_ai/panda_ai/app.py" ]; then
+            SOURCE="panda_ai/panda_ai"
+            echo "✅ Source: panda_ai/panda_ai/"
+          else
+            echo "❌ app.py not found!"
+            find . -name "app.py" 2>/dev/null
+            exit 1
+          fi
+
+          # ── Backend files (REQUIRED) ──
+          REQUIRED_FILES="app.py accounts.py model_config.py image_evidence.py visual_requests.py search_tool.py file_processor.py memory.py media_generator.py user_profile.py requirements.txt Dockerfile .dockerignore maps_handler.py charts_handler.py canvas_handler.py orator_handler.py"
+          for f in $REQUIRED_FILES; do
+            if [ -f "$SOURCE/$f" ]; then
+              cp "$SOURCE/$f" hf_space/
+              echo "✅ $f"
+            else
+              echo "Required source missing: $f"
+              exit 1
+            fi
+          done
+
+          # ── Frontend files ──
+          for f in index.html script.js; do
+            if [ -f "$SOURCE/$f" ]; then
+              cp "$SOURCE/$f" hf_space/
+              echo "✅ $f"
+            else
+              echo "Required frontend missing: $f"
+              exit 1
+            fi
+          done
+
+          # ── V8.5 Canvas static assets ──
+          mkdir -p hf_space/static/js/
+          cp "$SOURCE/static/js/canvas.js" hf_space/static/js/ || exit 1
+          echo "✅ static/js/canvas.js (Canvas Drawing Board)"
+
+          # Do not copy or seed local memory, reminders, credentials, databases, or uploads.
+
+          # ── README ──
+          for readme in readme.md README.md Readme.md; do
+            if [ -f "$SOURCE/$readme" ]; then
+              cp "$SOURCE/$readme" hf_space/README.md
+              echo "✅ README: $readme"
+              break
+            fi
+          done
+
+          # README-linked documentation assets; no runtime data.
+          [ -f "$SOURCE/docs/panda-ai-banner.svg" ] || { echo "README banner missing"; exit 1; }
+          [ -f "$SOURCE/RELEASE_READINESS.md" ] || { echo "Release checklist missing"; exit 1; }
+          mkdir -p hf_space/docs
+          cp "$SOURCE/docs/panda-ai-banner.svg" hf_space/docs/
+          cp "$SOURCE/RELEASE_READINESS.md" hf_space/
+
+          # Copy only known application module source files, not runtime artifacts.
+          for f in modules/mail/mail_prompts.py modules/mail/mail_routes.py modules/pad/pad_routes.py modules/study/study_routes.py; do
+            [ -f "$SOURCE/$f" ] || { echo "Module source missing: $f"; exit 1; }
+            mkdir -p "hf_space/$(dirname "$f")"
+            cp "$SOURCE/$f" "hf_space/$f"
+          done
+
+          # ── Fail-safe checks ──
+          echo ""
+          echo "=== HF Space contents ==="
+          ls -lah hf_space/
+          echo ""
+
+          [ -f "hf_space/app.py" ]            || { echo "❌ app.py missing!"; exit 1; }
+          [ -f "hf_space/search_tool.py" ]    || { echo "❌ search_tool.py missing!"; exit 1; }
+          [ -f "hf_space/file_processor.py" ] || { echo "❌ file_processor.py missing!"; exit 1; }
+          [ -f "hf_space/memory.py" ]         || { echo "❌ memory.py missing!"; exit 1; }
+          [ -f "hf_space/media_generator.py" ] || { echo "❌ media_generator.py missing!"; exit 1; }
+          [ -f "hf_space/user_profile.py" ]   || { echo "❌ user_profile.py missing!"; exit 1; }
+
+          # ── Commit and push ──
+          cd hf_space
+          git add -- $REQUIRED_FILES index.html script.js static/js/canvas.js README.md docs/panda-ai-banner.svg RELEASE_READINESS.md modules/mail/mail_prompts.py modules/mail/mail_routes.py modules/pad/pad_routes.py modules/study/study_routes.py
+          CHANGED=$(git diff --staged --stat)
+          if [ -z "$CHANGED" ]; then
+            echo "ℹ️  No changes to sync."
+          else
+            echo "Changes:"
+            echo "$CHANGED"
+            git commit -m "V9: Reviewed application source update [$(git -C .. rev-parse --short HEAD)]"
+            git push https://Upendrasai:${HF_TOKEN}@huggingface.co/spaces/Upendrasai/Panda-AI-Official main
+            echo "✅ Push successful!"
+          fi
