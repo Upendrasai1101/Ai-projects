@@ -8,7 +8,8 @@ from dotenv import load_dotenv           # ← Fix 1: load .env before reading k
 # Load .env FIRST — must happen before any os.getenv() calls
 # On HF Spaces the env vars are already injected, so this is a no-op there
 # On localhost it reads the .env file
-load_dotenv()
+if os.getenv('PANDA_GUEST_ONLY') != '1':
+    load_dotenv()
 
 # ══════════════════════════════════════════════════════════════
 # ENV KEYS — loaded & sanitised once at module import

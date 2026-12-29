@@ -59,4 +59,81 @@ class B7Security(unittest.TestCase):
                 self.assertEqual(self.a.post('/discover-media',json={}).status_code,200)
                 self.assertEqual(self.b.post('/discover-media',json={}).status_code,429)
 
+class GuestOnlySecurity(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.db = Store(str(Path(self.tmp.name) / 'panda_guest.sqlite3'), guest_only=True)
+        cfg = patch.dict(main.app.config, {'PANDA_STORE': self.db, 'PANDA_GUEST_ONLY': True,
+                         'PANDA_GUEST_LIMIT': 2, 'PANDA_GUEST_IP_LIMIT': 100,
+                         'SESSION_COOKIE_SECURE': True})
+        cfg.start(); self.addCleanup(cfg.stop)
+        self.a, self.b = main.app.test_client(), main.app.test_client()
+
+    def test_blocked_routes_and_no_provider_fallback(self):
+        with patch('requests.sessions.Session.request', side_effect=AssertionError('Unexpected network request')) as network:
+            for route in ['/account/register','/account/login','/profile','/memory/clear',
+                          '/upload','/discover-media','/generate-media','/mail/generate',
+                          '/study/ask','/study/summarize','/orator/generate','/maps/resolve',
+                          '/charts/render','/canvas/save','/pad/save','/tasks','/account/feedback']:
+                self.assertEqual(self.a.post(route,json={}).status_code,403,route)
+            for route in ['/weather','/news','/memory','/profile','/admin/overview',
+                          '/account/conversations','/canvas/load','/pad/load']:
+                self.assertEqual(self.a.get(route).status_code,403,route)
+            self.assertEqual(self.a.post('/chat',json={'message':'What is photosynthesis?'}).status_code,503)
+            self.assertEqual(self.a.post('/chat',json={'message':'Current news','search_mode':'live'}).status_code,503)
+            network.assert_not_called()
+        self.assertEqual({r['name'] for r in self.db.rows("SELECT name FROM sqlite_master WHERE type='table'")},{'usage'})
+
+    def test_guest_isolation_quota_and_legacy_cookie(self):
+        with self.a.session_transaction() as s:
+            s['account_token']='synthetic-old-token';s['profile']='synthetic-data'
+        first=self.a.get('/account/status')
+        self.assertTrue(first.json['guest_only']);self.assertIsNone(first.json['user'])
+        cookie=first.headers.get('Set-Cookie','')
+        self.assertIn('Secure',cookie);self.assertIn('HttpOnly',cookie);self.assertIn('SameSite=Lax',cookie)
+        with self.a.session_transaction() as s:
+            self.assertEqual(set(s),{'guest_only_issued','uid'});uid=s['uid']
+        self.b.get('/account/status')
+        with self.b.session_transaction() as s: self.assertNotEqual(uid,s['uid'])
+        for _ in range(2): self.assertEqual(self.a.post('/chat',json={'message':'Unanswered question'}).status_code,503)
+        self.assertEqual(self.a.post('/chat',json={'message':'Another question'}).status_code,429)
+        self.assertEqual(self.b.get('/account/status').json['used'],0)
+        self.assertEqual(self.a.get('/account/status').json['used'],2)
+
+    def test_retention_and_no_private_database_reuse(self):
+        self.db.write('INSERT INTO usage(owner,day,count) VALUES(?,?,?)',('synthetic-old-guest','2000-01-01',1))
+        with self.a.session_transaction() as s: s['uid']='00000000-0000-0000-0000-000000000001';s['guest_only_issued']=1
+        self.a.get('/account/status')
+        self.assertFalse(self.db.rows('SELECT * FROM usage WHERE day=?',('2000-01-01',)))
+        with self.a.session_transaction() as s:self.assertNotEqual(s['uid'],'00000000-0000-0000-0000-000000000001')
+        path=str(Path(self.tmp.name)/'original.sqlite3');original=Store(path)
+        original.write('INSERT INTO accounts(id,username,password_hash) VALUES(?,?,?)',('fixture','synthetic','test-hash'))
+        with self.assertRaises(RuntimeError): Store(path,guest_only=True)
+        self.assertEqual(original.one('SELECT username FROM accounts WHERE id=?',('fixture',))['username'],'synthetic')
+
+    def test_notice_headers_local_data_and_cross_origin(self):
+        response=self.a.get('/')
+        self.assertIn(b'panda-guest-only',response.data);self.assertIn(b'temporary session data',response.data)
+        self.assertNotIn(b'https://cdn.jsdelivr.net',response.data)
+        self.assertEqual(response.headers['Cache-Control'],'no-store')
+        self.assertIn("connect-src 'self'",response.headers['Content-Security-Policy'])
+        self.assertIn('geolocation=()',response.headers['Permissions-Policy'])
+        self.assertEqual(self.a.post('/chat',json={'message':'test'},headers={'Origin':'https://invalid.example'}).status_code,403)
+        result=self.a.post('/chat',json={'message':'Chart: Apples: 10, Bananas: 20','visual':'chart'})
+        self.assertEqual(result.status_code,200);self.assertEqual(result.json['widget_type'],'chart')
+        self.assertFalse(result.json['searched']);self.assertNotIn('feedback_token', result.json)
+        self.assertEqual(self.a.get('/health').json['external_integrations'],False)
+        self.assertEqual(self.a.get('/health?private=synthetic').status_code,400)
+        self.assertEqual(self.a.post('/chat',data='x'*33000,content_type='application/json').status_code,413)
+
+    def test_normal_mode_stays_optional(self):
+        normal=Store(str(Path(self.tmp.name)/'normal.sqlite3'))
+        with patch.dict(main.app.config,{'PANDA_STORE':normal,'PANDA_GUEST_ONLY':False}):
+            with self.b.get('/') as page:
+                self.assertNotIn(b'name="panda-guest-only" content="1"',page.data)
+            self.assertEqual(self.b.post('/account/register',json={'username':'fixture','password':'synthetic-password-123'}).status_code,201)
+            self.assertEqual(self.b.get('/account/status').json['user']['username'],'fixture')
+
+
 if __name__ == '__main__': unittest.main()

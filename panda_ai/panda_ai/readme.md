@@ -20,7 +20,7 @@ A portfolio-focused AI assistant built with **Python 3.12, Flask, HTML, CSS and 
 
 | Python | Frontend | Local storage | Automated tests |
 |---|---|---|---|
-| 3.12 | HTML / CSS / JavaScript | SQLite | **168/168 passed** |
+| 3.12 | HTML / CSS / JavaScript | SQLite | **169/169 passed** |
 
 ## Features
 
@@ -98,7 +98,7 @@ node --check static/js/canvas.js
 .\.venv\Scripts\python.exe -m pip check
 ```
 
-- **168/168 automated tests passed** at the V9 maintenance checkpoint.
+- **169/169 automated tests passed** at the V9 maintenance checkpoint.
 - Desktop and 390px mobile viewport inspected in the browser.
 - JavaScript syntax and installed dependency consistency passed.
 - A dependency consistency check does **not** constitute a vulnerability scan.

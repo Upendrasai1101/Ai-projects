@@ -1,4 +1,5 @@
 'use strict';
+const guestOnly = document.querySelector('meta[name="panda-guest-only"]')?.content === '1';
 
 // ── State ──
 let sessionId        = 'sess_' + Date.now();
@@ -15,7 +16,7 @@ let accountState = null;
 let accountsAvailable = false;
 let accountReady = false;
 let authMode = "login";
-let accountPasswordMin = 8;
+let accountPasswordMin = 15;
 let entryPrompt = false;
 let authBusy = false;
 
@@ -37,7 +38,7 @@ const sidebarEl  = () => $('sidebar');
 
 // ── Sessions ──
 (function(){
-    try { chatSessions = JSON.parse(localStorage.getItem('pandaSessions') || '[]'); }
+    try { chatSessions = guestOnly ? [] : JSON.parse(localStorage.getItem('pandaSessions') || '[]'); }
     catch { chatSessions = []; }
     renderChatList();
 })();
@@ -228,6 +229,7 @@ function downloadFromBase64(b64, mime, fname){
 // PROFILE & USER IDENTITY (V8.3)
 // ════════════════════════════════════════
 async function applyGuestProfile() {
+  if(guestOnly){applyUserName('Guest');return;}
   if(accountState)return;
   try {
     const res=await fetch('/profile');const data=await res.json();
@@ -280,6 +282,7 @@ function renderSources(sources, live=false) {
 // ════════════════════════════════════════
 function addMsgActions(wrap, text){
     const a=document.createElement('div'); a.className='msg-actions';
+    if(!guestOnly && 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window){
     const lb=document.createElement('button'); lb.className='tts-msg-btn'; lb.innerHTML='🔊 Listen';
     lb.onclick=()=>{
         if(window.speechSynthesis.speaking){window.speechSynthesis.cancel();lb.innerHTML='🔊 Listen';lb.classList.remove('speaking');return;}
@@ -292,6 +295,7 @@ function addMsgActions(wrap, text){
         window.speechSynthesis.speak(utt);
     };
     a.appendChild(lb);
+    }
     const r=document.createElement('div'); r.className='emoji-reactions';
     ['👍','❤️','😊','🔥','👏'].forEach(e=>{
         const b=document.createElement('button'); b.className='emoji-btn'; b.textContent=e;
@@ -476,6 +480,7 @@ async function sendMessage(overrideText){
 function quickSend(el){const t=el.textContent.replace(/[\u{1F300}-\u{1FAFF}]/gu,'').trim();sendMessage(t||el.textContent.trim());}
 
 function speakText(text){
+    if(guestOnly)return;
     if(!window.speechSynthesis) return; window.speechSynthesis.cancel();
     const plain=text.replace(/[#*`_\[\]()>~]/g,'').slice(0,500);
     const utt=new SpeechSynthesisUtterance(plain);
@@ -488,6 +493,7 @@ function speakText(text){
 }
 
 function toggleVoice(){
+    if(guestOnly)return;
     if(!('webkitSpeechRecognition'in window||'SpeechRecognition'in window)){alert('Use Chrome for voice input.');return;}
     const vb=$('voice-btn');
     if(isListening){recognition&&recognition.stop();return;}
@@ -507,6 +513,7 @@ function toggleVoice(){
 // WEATHER — Robust Error Handling (V8.5)
 // ════════════════════════════════════════
 async function loadWeather(){
+    if(guestOnly)return;
     const emoji=$('w-emoji'),temp=$('w-temp'),desc=$('w-desc'),city=$('w-city'),weatherWidget=$('weather-widget');
     if(temp) temp.textContent='Loading...';
     try{
@@ -831,7 +838,7 @@ async function deleteTask(id){await fetch(`/tasks/${id}`,{method:'DELETE'});load
 // ════════════════════════════════════════
 function setHeroTitle(){const hero=document.getElementById('hero-title'); if(hero) hero.textContent='Panda AI';}
 function startSession(){sessionId='sess_'+Date.now()+'_'+Math.random().toString(36).slice(2,7);currentMessages=[];currentSession={id:sessionId,title:'New Chat',messages:[],ts:Date.now()};chatSessions.unshift(currentSession);persistSessions();renderChatList();if(topbarTitle())topbarTitle().textContent='New Chat';setHeroTitle();}
-function persistSessions(){if(currentSession){currentSession.messages=[...currentMessages];currentSession.ts=Date.now();}if(accountState || !accountReady)return;try{localStorage.setItem('pandaSessions',JSON.stringify(chatSessions.slice(0,30)));}catch{}}
+function persistSessions(){if(currentSession){currentSession.messages=[...currentMessages];currentSession.ts=Date.now();}if(guestOnly || accountState || !accountReady)return;try{localStorage.setItem('pandaSessions',JSON.stringify(chatSessions.slice(0,30)));}catch{}}
 async function loadSession(id){
     if(isLoading)return;
     const s=chatSessions.find(s=>s.id===id); if(!s)return;
@@ -863,11 +870,17 @@ async function accountRequest(path,options={}){
 async function refreshAccount(switchChats=false){
     try{
        const data=await accountRequest('/account/status');accountsAvailable=true;
+       if(guestOnly){
+           if(!data.guest_only)throw new Error('Guest-only configuration unavailable.');
+           accountState=null;accountReady=true;
+           $('account-usage').textContent=`Daily guest requests: ${data.used} / ${data.limit}`;
+           applyUserName('Guest');return true;
+       }
        switchChats=switchChats||accountState?.id!==data.user?.id;accountState=data.user;
        $('account-btn').hidden=false;$('account-btn').textContent=accountState?'Account: '+accountState.username:'Sign in / Register';
        $('account-usage').textContent=`Daily questions: ${data.used} / ${data.limit}`;
        $('account-entry-limits').textContent=`Guest: ${data.guest_limit??10} questions/day · Account: ${data.user_limit??30} questions/day`;
-       accountPasswordMin=Number(data.password_min)||8;
+       accountPasswordMin=Math.max(15,Number(data.password_min)||15);
        $('account-entry').hidden=!!accountState;$('account-controls').hidden=!accountState;
        $('admin-btn').hidden=accountState?.role!=='admin';if(accountState?.role!=='admin'){clearAdmin();if($('admin-container').style.display==='flex')showChat();}
        $('account-memory').checked=!!accountState?.memory_enabled;
@@ -903,6 +916,11 @@ function showAccountDialog(startup=false){
 }
 function wireAccounts(){
     $('chat-search').addEventListener('input',renderChatList);
+    if(guestOnly){
+        refreshAccount();
+        setTimeout(()=>location.reload(),86400000);
+        return;
+    }
     $('admin-btn').addEventListener('click',()=>{if(accountState?.role==='admin'&&!isLoading){switchView('admin-container');sidebarEl()?.classList.remove('open');loadAdmin();}});
     $('admin-refresh').addEventListener('click',loadAdmin);
     $('account-btn').addEventListener('click',()=>showAccountDialog(false));
@@ -938,6 +956,10 @@ async function loadAdmin(){if(accountState?.role!=='admin')return;const host=$('
 }catch(e){clearAdmin();host.textContent=e.message;}}
 
 // Single source: the initial HTML welcome markup is reused for all chat states.
+if(guestOnly){
+    const description=document.querySelector('#welcome .welcome-description');
+    if(description)description.textContent='Ask about Panda AI or supply values for a chart.';
+}
 const initialWelcomeMarkup = document.getElementById('welcome').outerHTML;
 function buildWelcomeHTML(){ return initialWelcomeMarkup; }
 
@@ -1354,6 +1376,22 @@ const CHART_COLORS = [
 
 async function renderChartWidget(dataQuery,data,parentContainer,feedbackToken=null) {
   try {
+    if (guestOnly) {
+      if (!data || !Array.isArray(data.labels) || !Array.isArray(data.datasets)) return;
+      // Offline representation of the supplied values, without a third-party script.
+      const table=document.createElement('table');
+      table.style.cssText='width:100%;border-collapse:collapse;margin-top:12px';
+      const caption=table.createCaption();caption.textContent=data.title||'Supplied chart values';
+      const header=table.createTHead().insertRow();
+      for(const label of ['Label',...data.datasets.map(ds=>ds.label||'Value')]){
+        const cell=document.createElement('th');cell.textContent=label;header.appendChild(cell);
+      }
+      const body=table.createTBody();
+      data.labels.forEach((label,i)=>{const row=body.insertRow();row.insertCell().textContent=label;
+        data.datasets.forEach(ds=>{row.insertCell().textContent=String(ds.data?.[i]??'');});});
+      parentContainer.appendChild(table);
+      return;
+    }
     if (!data) {
       const res=await fetch('/charts/render', {
         method:'POST',headers:{'Content-Type':'application/json'},
@@ -1439,6 +1477,13 @@ function appendSystemMessage(text) {
 // EVENT LISTENERS
 // ════════════════════════════════════════
 document.addEventListener('DOMContentLoaded',()=>{
+    if(guestOnly){
+        $('guest-only-notice').hidden=false;
+        $('search-mode').value='normal';$('search-mode').disabled=true;
+        $('visual-mode')?.querySelector('option[value="map"]')?.remove();
+        $('mode-description').textContent='Local project information and supplied chart values only.';
+        userInput().placeholder='Ask about Panda AI or supply chart values.';
+    }
     wireAccounts();
     sendBtn()&&sendBtn().addEventListener('click',()=>sendMessage());
     const inp=userInput();
@@ -1487,7 +1532,7 @@ document.addEventListener('DOMContentLoaded',()=>{
         if(box){box.addEventListener('dragover',e=>{e.preventDefault();box.style.outline='2px dashed var(--accent)';});box.addEventListener('dragleave',()=>{box.style.outline='';});box.addEventListener('drop',e=>{e.preventDefault();box.style.outline='';queueUploadFiles(Array.from(e.dataTransfer.files));});}
     }
     setTimeout(loadWeather,800);
-    setInterval(async()=>{try{const res=await fetch('/tasks/due');const data=await res.json();if(data.tasks&&data.tasks.length&&'Notification'in window){data.tasks.forEach(t=>{if(Notification.permission==='granted')new Notification('🐼 Panda AI Reminder',{body:t.task});});}}catch{}},60000);
+    if(!guestOnly)setInterval(async()=>{try{const res=await fetch('/tasks/due');const data=await res.json();if(data.tasks&&data.tasks.length&&'Notification'in window){data.tasks.forEach(t=>{if(Notification.permission==='granted')new Notification('🐼 Panda AI Reminder',{body:t.task});});}}catch{}},60000);
     if('Notification'in window&&Notification.permission==='default')Notification.requestPermission();
 });
 

@@ -5,6 +5,7 @@ from unittest.mock import patch
 from flask import jsonify
 import app as main
 from accounts import Store
+from werkzeug.security import generate_password_hash
 
 class B6Accounts(unittest.TestCase):
     def setUp(self):
@@ -61,12 +62,23 @@ class B6Accounts(unittest.TestCase):
         self.assertEqual(self.b.get('/memory').json['memory'],{})
         self.a.post('/memory/clear',json={})
         self.assertEqual(self.a.get('/memory').json['memory'],{})
-    def test_password_minimum_local_and_remote(self):
-        self.assertEqual(self.a.post('/account/register',json={'username':'eight','password':'1234567'}).status_code,400)
-        self.assertEqual(self.a.post('/account/register',json={'username':'eight','password':'testpass'}).status_code,201)
-        with patch.dict(main.app.config,{'PANDA_PASSWORD_MIN':15}):
+    def test_password_minimum_consistent(self):
+        self.assertEqual(self.a.get('/account/status').json['password_min'],15)
+        self.assertEqual(self.a.post('/account/register',json={'username':'policy','password':'A'*14}).status_code,400)
+        self.assertEqual(self.a.post('/account/register',json={'username':'policy','password':'A'*15}).status_code,201)
+        with patch.dict(main.app.config,{'PANDA_PASSWORD_MIN':8}):
             self.assertEqual(self.b.get('/account/status').json['password_min'],15)
-            self.assertEqual(self.b.post('/account/register',json={'username':'remote','password':'testpass'}).status_code,400)
+            self.assertEqual(self.b.post('/account/register',json={'username':'short','password':'A'*14}).status_code,400)
+
+    def test_legacy_short_password_login(self):
+        legacy_password='old-pass'
+        legacy_hash=generate_password_hash(legacy_password)
+        self.assertTrue(self.db.write('INSERT INTO accounts(id,username,password_hash) VALUES(?,?,?)',('synthetic-legacy-id','legacy-fixture',legacy_hash)))
+        self.assertEqual(self.a.post('/account/login',json={'username':'legacy-fixture','password':legacy_password}).status_code,200)
+        self.assertEqual(self.a.get('/account/status').json['password_min'],15)
+        self.assertEqual(self.a.get('/account/status').json['user']['username'],'legacy-fixture')
+        stored=self.db.one('SELECT password_hash FROM accounts WHERE id=?',('synthetic-legacy-id',))
+        self.assertEqual(stored['password_hash'],legacy_hash)
 
     def test_cross_origin_and_guest_access(self):
         self.assertEqual(self.a.get('/account/conversations').status_code,401)

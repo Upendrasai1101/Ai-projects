@@ -1,5 +1,5 @@
 """B6 storage and account API. SQLite for local verification; PostgreSQL via DB-API."""
-import hashlib, json, os, re, secrets, sqlite3, time, uuid
+import hashlib, hmac, json, os, re, secrets, sqlite3, time, uuid
 from contextlib import contextmanager
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -29,12 +29,27 @@ class _QuotaExceeded(Exception):
     def __init__(self, index): self.index=index
 
 class Store:
-    def __init__(self, target, postgres=False):
+    def __init__(self, target, postgres=False, guest_only=False):
         self.target, self.postgres = target, postgres
+        self.guest_only = guest_only
+        if guest_only and postgres:
+            raise RuntimeError('Guest-only storage requires dedicated SQLite.')
         with self.connect() as c:
+            if guest_only:
+                # Never open an existing account database for guest-mode writes.
+                objects = {r['name'] for r in c.execute("SELECT name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'")}
+                if objects - {'usage'}:
+                    raise RuntimeError('Guest-only storage must be a separate quota database.')
             if not self.postgres:
                 c.execute('PRAGMA journal_mode=WAL')
-            for stmt in SCHEMA: self.run(c, stmt)
+            for stmt in SCHEMA:
+                if not guest_only or stmt.startswith('CREATE TABLE IF NOT EXISTS usage '):
+                    self.run(c, stmt)
+
+    def prune_guest_usage(self, today):
+        if not self.guest_only:
+            raise RuntimeError('Guest cleanup requires dedicated guest storage.')
+        return self.write('DELETE FROM usage WHERE day < ?', (today,))
 
     @contextmanager
     def connect(self):
@@ -152,7 +167,7 @@ def admin_limit(): return max(1,int(current_app.config.get('PANDA_ADMIN_LIMIT',1
 def current_question_limit():
     if not account(): return guest_limit()
     return admin_limit() if account().get('role')=='admin' else user_limit()
-def password_minimum(): return max(8,int(current_app.config.get('PANDA_PASSWORD_MIN',8)))
+def password_minimum(): return max(15,int(current_app.config.get('PANDA_PASSWORD_MIN',15)))
 def payload():
     body=request.get_json(silent=True)
     return body if isinstance(body,dict) else {}
@@ -167,12 +182,36 @@ def init_accounts(app, db=None):
         if request.method in ('POST','PUT','PATCH','DELETE'):
             origin=request.headers.get('Origin')
             allowed=current_app.config.get('PANDA_PUBLIC_ORIGIN',request.host_url.rstrip('/'))
-            if origin and origin != allowed: return error('Cross-origin write rejected.',403)
+            # Partitioned cookies use SameSite=None: require the app's exact Origin on writes.
+            if origin != allowed and (origin is not None or current_app.config.get('SESSION_COOKIE_PARTITIONED')):
+                return error('Cross-origin write rejected.',403)
             if request.headers.get('Sec-Fetch-Site')=='cross-site': return error('Cross-site write rejected.',403)
         if not store():
             if current_app.config.get('PANDA_REQUIRE_AUTH'): return error('Account service unavailable.',503)
             return
         try:
+            if current_app.config.get('PANDA_GUEST_ONLY'):
+                # Drop pre-existing account cookies and any old profile/cache fields.
+                now = int(time.time())
+                issued = session.get('guest_only_issued')
+                if (not isinstance(issued, int) or not 0 <= now-issued < 86400
+                        or set(session) - {'guest_only_issued', 'uid'}):
+                    session.clear()
+                    session['guest_only_issued'] = now
+                guest_id()
+                if request.endpoint in ('accounts.status', 'chat'):
+                    today = day()
+                    store().prune_guest_usage(today)
+                    if request.endpoint == 'chat':
+                        key = current_app.secret_key
+                        if isinstance(key, str): key = key.encode()
+                        ip_hash = hmac.new(key, (today + ':' + (request.remote_addr or 'unknown')).encode(), hashlib.sha256).hexdigest()
+                        denied = store().consume_many([
+                            ('guest-resource:'+ip_hash, today, max(1,int(current_app.config.get('PANDA_GUEST_IP_LIMIT',100)))),
+                            (actor_id(), today, guest_limit()),
+                        ])
+                        if denied is not None: return error('Daily guest request limit reached.',429)
+                return
             token=session.get('account_token')
             if token and isinstance(token,str):
                 g.panda_account=store().one("SELECT a.id,a.username,a.memory_enabled,COALESCE(r.role,'user') AS role FROM account_sessions s JOIN accounts a ON a.id=s.account_id LEFT JOIN account_access r ON r.account_id=a.id WHERE s.token_hash=? AND s.expires>? AND COALESCE(r.enabled,1)=1",(digest(token),int(time.time())))
@@ -200,6 +239,7 @@ def init_accounts(app, db=None):
             return error('Account storage temporarily unavailable.',503)
     @app.after_request
     def persist_response(response):
+        if current_app.config.get('PANDA_GUEST_ONLY'): return response
         if not store() or response.status_code!=200 or request.method!='POST':return response
         if request.path in ('/maps/resolve','/charts/render') and account():
             body=payload();token=body.get('feedback_token');cid=body.get('session_id')
@@ -248,6 +288,8 @@ def available():
 def status():
     owner='user:'+account()['id'] if account() else 'guest:'+guest_id()
     row=store().one('SELECT count FROM usage WHERE owner=? AND day=?',(owner,day()))
+    if current_app.config.get('PANDA_GUEST_ONLY'):
+        return jsonify(user=None, guest_only=True, used=row['count'] if row else 0, limit=guest_limit(), guest_limit=guest_limit())
     return jsonify(user=account(),used=row['count'] if row else 0,limit=current_question_limit(),guest_limit=guest_limit(),user_limit=user_limit(),admin_limit=admin_limit(),password_min=password_minimum())
 
 @bp.post('/account/register')

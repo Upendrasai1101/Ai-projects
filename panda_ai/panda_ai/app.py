@@ -11,9 +11,11 @@
 # - SEARCH_TOOL.PY: Verification Layer - Implementation of 'extract_sources()'.
 # ==================================================================================
 
-from flask import Flask, request, jsonify, send_from_directory, session, has_request_context
+import os
+from flask import Flask, request, jsonify, send_from_directory, session, has_request_context, make_response
 from dotenv import load_dotenv
-load_dotenv()  # Load configuration before importing provider modules.
+if os.getenv('PANDA_GUEST_ONLY') != '1':
+    load_dotenv()  # Load configuration before importing provider modules.
 from model_config import GROQ_CHAT_MODEL as GROQ_MODEL, GROQ_AUDIO_MODEL, OPENROUTER_FALLBACK_MODEL, COMPARISON_FORMAT, PROJECT_IDENTITY_EN, project_identity_reply
 from visual_requests import (requested_visual, supplied_visual, sourced_visual, visual_query, comparison_sources, recover_comparison,
                              normal_visual_search, comparison_text, checked_chart_reply)
@@ -53,6 +55,7 @@ print(f"DEBUG: HF_TOKEN      = {'✅' if os.getenv('HF_TOKEN') else '❌ (image 
 app = Flask(__name__)
 app.config['MAX_CONTENT_LENGTH'] = 50 * 1024 * 1024
 app.config['JSON_AS_ASCII'] = False
+app.config['PANDA_GUEST_ONLY'] = os.getenv('PANDA_GUEST_ONLY', '0') == '1'
 _configured_secret = os.getenv("SECRET_KEY")
 if _configured_secret == "panda-v8-secret-change-me" or (_configured_secret and len(_configured_secret) < 32):
     _configured_secret = None
@@ -66,9 +69,19 @@ if os.getenv("PANDA_PUBLIC_ORIGIN"):
     app.config["PANDA_PUBLIC_ORIGIN"] = os.environ["PANDA_PUBLIC_ORIGIN"]
 _db_target = os.getenv("PANDA_DATABASE_URL")
 # Local demo permits 8; remotely configured password-only accounts require 15.
-app.config["PANDA_PASSWORD_MIN"] = 15 if _db_target else 8
+app.config["PANDA_PASSWORD_MIN"] = 15
 _db_path = os.getenv("PANDA_DATABASE_PATH")
-if _db_target:
+if app.config['PANDA_GUEST_ONLY']:
+    if _db_target or not _db_path or os.path.basename(_db_path) != 'panda_guest.sqlite3':
+        raise RuntimeError('Guest-only mode requires a separate panda_guest.sqlite3 file and no remote database.')
+    if not _configured_secret or not app.config['SESSION_COOKIE_SECURE']:
+        raise RuntimeError('Guest-only mode requires secure session configuration.')
+    if os.path.islink(_db_path):
+        raise RuntimeError('Guest database must not be a symbolic link.')
+    app.config['MAX_CONTENT_LENGTH'] = 32 * 1024
+    _db = Store(_db_path, guest_only=True)
+    _db.prune_guest_usage(datetime.now(ZoneInfo('Asia/Kolkata')).strftime('%Y-%m-%d'))
+elif _db_target:
     if not _configured_secret:
         raise RuntimeError("A strong SECRET_KEY is required for the configured database.")
     if not app.config["SESSION_COOKIE_SECURE"]:
@@ -96,6 +109,29 @@ if app.config['PANDA_REQUIRE_AUTH'] and _db is None:
     raise RuntimeError('Account storage must be configured before production startup.')
 if app.config['PANDA_REQUIRE_AUTH'] and (not _configured_secret or not app.config['SESSION_COOKIE_SECURE']):
     raise RuntimeError('Production requires secure session configuration.')
+# Hosted full mode supports browsers' partitioned cross-site iframe sessions.
+# Direct and embedded pages use separate cookie partitions; local HTTP stays unchanged.
+if app.config['PANDA_REQUIRE_AUTH'] and app.config['SESSION_COOKIE_SECURE'] and not app.config['PANDA_GUEST_ONLY']:
+    app.config.update(SESSION_COOKIE_NAME='__Host-panda_session_v9',
+                      SESSION_COOKIE_PARTITIONED=True, SESSION_COOKIE_SAMESITE='None',
+                      SESSION_COOKIE_PATH='/', SESSION_COOKIE_DOMAIN=None)
+
+@app.before_request
+def restrict_guest_only_routes():
+    if not app.config['PANDA_GUEST_ONLY']:
+        return
+    # Fail closed even if provider credentials happen to exist in the environment.
+    allowed = {('GET', '/'), ('GET', '/script.js'), ('GET', '/favicon.ico'),
+               ('GET', '/health'), ('GET', '/account/status'), ('POST', '/chat'),
+               ('GET', '/static/js/canvas.js')}
+    method = 'GET' if request.method == 'HEAD' else request.method
+    if (method, request.path) not in allowed:
+        return jsonify(error='This feature is disabled in guest-only mode.'), 403
+    if request.args:
+        return jsonify(error='Query parameters are not accepted in guest-only mode.'), 400
+    if request.content_length is not None and request.content_length > app.config['MAX_CONTENT_LENGTH']:
+        return jsonify(error='Request is too large.'), 413
+
 init_accounts(app, _db)
 
 @app.after_request
@@ -105,6 +141,11 @@ def security_headers(response):
     response.headers.setdefault('Content-Security-Policy', "object-src 'none'; base-uri 'self'")
     if response.is_json and request.path != '/health':
         response.headers['Cache-Control'] = 'no-store'
+    if app.config['PANDA_GUEST_ONLY']:
+        response.headers['Cache-Control'] = 'no-store'
+        response.headers['Referrer-Policy'] = 'no-referrer'
+        response.headers['Permissions-Policy'] = 'geolocation=(), microphone=(), camera=()'
+        response.headers['Content-Security-Policy'] = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'"
     return response
 
 @app.route('/static/audio/<path:filename>')
@@ -148,6 +189,9 @@ GROQ_KEYS = [
     os.getenv("GROQ_API_KEY_8"),
 ]
 GROQ_KEYS = [k for k in GROQ_KEYS if k is not None]
+# Hosted production uses only the authorized primary account; never switch accounts for quota.
+if app.config["PANDA_REQUIRE_AUTH"]:
+    GROQ_KEYS = [k for k in [os.getenv("GROQ_API_KEY_1")] if k]
 print(f"✅ Groq keys loaded: {len(GROQ_KEYS)} key(s)")
 
 # ── V8.2: Keep Groq key availability for audio/video transcription ──────
@@ -644,7 +688,19 @@ def generate_media_route():
 
 
 @app.route("/")
-def index(): return send_from_directory(".", "index.html")
+def index():
+    if app.config['PANDA_GUEST_ONLY']:
+        with open(os.path.join(app.root_path, 'index.html'), encoding='utf-8') as f:
+            html = f.read()
+        html = html.replace('<head>', '<head><meta name="panda-guest-only" content="1">'
+            '<style>#account-btn,#account-dialog,#admin-btn,#tasks-btn,#studio-btn,#news-btn,'
+            '#mail-btn,#pad-btn,#study-btn,#orator-btn,#canvas-open-btn,#weather-widget,'
+            '#upload-btn,#file-input,#voice-btn,#tts-btn,#answer-mode {display:none!important}'
+            '#guest-only-notice{display:block!important}</style>', 1)
+        html = re.sub(r'<link\b[^>]*href="https?://[^\"]+"[^>]*>', '', html, flags=re.I)
+        html = re.sub(r'<script\b[^>]*src="https?://[^\"]+"[^>]*>\s*</script>', '', html, flags=re.I)
+        return make_response(html)
+    return send_from_directory(".", "index.html")
 
 @app.route("/script.js")
 def serve_script(): return send_from_directory(".", "script.js")
@@ -657,12 +713,20 @@ def well_known(path): return "", 204
 
 @app.route("/health")
 def health():
+    if app.config['PANDA_GUEST_ONLY']:
+        return jsonify(status='ok', version='9', guest_only=True, storage='temporary SQLite',
+                       external_integrations=False, accounts=False)
     dc  = get_date_context()
     mem = get_user_profile()
     today = date.today()
     return jsonify({
         "status":           "ok",
-        "version":          "8.2",
+        "version":          "9",
+        "guest_only":       False,
+        "accounts":         bool(_db),
+        "storage":          "temporary SQLite" if _db and not _db.postgres else "configured storage",
+        "external_integrations": bool(GROQ_KEYS or OPENROUTER_API_KEY),
+        "tavily_configured": bool(os.getenv("TAVILY_API_KEY1") or os.getenv("TAVILY_API_KEY")),
         "date_ist":         dc["full_date"],
         "time_ist":         dc["time"],
         "week_range":       dc["week_range"],
@@ -1294,6 +1358,8 @@ def tavily_candidates():
     global _rotation_index
     slots = [os.getenv(f"TAVILY_API_KEY{i}", "").strip() for i in range(1, 4)]
     slots[0] = slots[0] or os.getenv("TAVILY_API_KEY", "").strip()
+    if app.config["PANDA_REQUIRE_AUTH"]:
+        slots = slots[:1]
     with _rotation_lock:
         for key, until in list(_invalid_keys.items()):
             if key not in slots or until <= time.monotonic():
@@ -2222,6 +2288,24 @@ def live_search(query, answer_mode, session_id, visual=None):
 def chat():
     try:
         body             = request.get_json(force=True)
+        if app.config['PANDA_GUEST_ONLY']:
+            if not isinstance(body, dict):
+                return jsonify(error='Invalid request.'), 400
+            message, sid = body.get('message'), body.get('session_id', 'default')
+            if (not isinstance(message, str) or not 0 < len(message.strip()) <= 4000
+                    or not isinstance(sid, str) or not re.fullmatch(r'[\w-]{1,128}', sid)):
+                return jsonify(error='Invalid message or session ID.'), 400
+            if body.get('search_mode', 'normal') != 'normal':
+                return jsonify(error='Live Search is unavailable: no approved search provider is active.'), 503
+            identity = project_identity_reply(message)
+            if identity:
+                return jsonify(reply=identity, searched=False, sources=[], session_id=sid, widget_type=None, widget_data=None)
+            visual = requested_visual(message, body.get('visual', 'auto'))
+            supplied = supplied_visual(message, 'chart') if visual == 'chart' else None
+            if supplied:
+                return jsonify(reply='Chart values supplied by you (not an AI-generated answer).', searched=False,
+                               sources=[], session_id=sid, widget_type='chart', widget_data=supplied)
+            return jsonify(error='AI chat is unavailable: no approved model provider is active.'), 503
         user_message     = body.get("message","").strip()
         lang_instruction = body.get("lang_instruction","").strip()
         session_id       = body.get("session_id","default")
@@ -2276,7 +2360,7 @@ def chat():
                 f"The user is asking about upcoming events. Prioritize future-dated "
                 f"information and schedules in your response.\n"
             )
-            print(f"🔮 Future Intelligence: detected intent for '{user_message[:40]}'")
+            print(f"🔮 Future Intelligence: detected intent")
 
         reference = normal_visual_search(user_message, visual)
         search_results = []
