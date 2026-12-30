@@ -1,6 +1,7 @@
 # FILE: modules/pad/pad_routes.py
 
 from flask import Blueprint, request, jsonify
+from accounts import account, store
 from user_profile import get_user_id       # V8.3 session UID — already exists
 import os
 import tempfile
@@ -25,6 +26,9 @@ def load_pad():
     Response: { "notes": "<text>" }
     """
     try:
+        if account() and store() and getattr(store(),'turso',False):
+            row=store().one('SELECT notes FROM pad_notes WHERE account_id=?',(account()['id'],))
+            return jsonify(notes=row['notes'] if row else '')
         path = _pad_path()
         if os.path.exists(path):
             with open(path, "r", encoding="utf-8") as f:
@@ -49,6 +53,9 @@ def save_pad():
         notes = body.get("notes") if isinstance(body,dict) else None
         if not isinstance(notes,str) or len(notes)>100000:
             return jsonify(error="Invalid or oversized note."),400
+        if account() and store() and getattr(store(),'turso',False):
+            store().write('INSERT INTO pad_notes(account_id,notes) VALUES(?,?) ON CONFLICT(account_id) DO UPDATE SET notes=excluded.notes',(account()['id'],notes))
+            return jsonify(status='saved')
         path=_pad_path()
         tmp=None
         try:

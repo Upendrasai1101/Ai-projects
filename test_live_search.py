@@ -62,6 +62,37 @@ class SearchTests(unittest.TestCase):
                               "search_depth": "advanced", "topic": "general",
                               "include_published_date": True})
 
+    def test_selected_live_language_uses_only_tavily(self):
+        self.post.return_value.json.return_value = {
+            "answer": "Synthetic answer", "results": [
+                {"title": "Example", "url": "https://example.org/a"},
+            ],
+        }
+        for language in ("te", "hi", "ta", "es", "fr", "de", "ja", "zh", "ar"):
+            with self.subTest(language=language):
+                before = self.post.call_count
+                response = self.client.post("/chat", json={
+                    "message": "Explain gravity", "search_mode": "live",
+                    "language": language, "answer_mode": "advanced",
+                })
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(self.post.call_count - before, 1)
+                sent = self.post.call_args.kwargs["json"]
+                self.assertEqual(sent["language"], language)
+                self.assertTrue(sent["query"].startswith("Explain gravity"))
+                self.assertEqual(response.json["sources"][0]["url"], "https://example.org/a")
+        self.groq.assert_not_called()
+        self.memory.assert_not_called()
+
+    def test_invalid_live_language_rejected(self):
+        response = self.client.post("/chat", json={
+            "message": "Explain gravity", "search_mode": "live",
+            "language": "unsupported",
+        })
+        self.assertEqual(response.status_code, 400)
+        self.post.assert_not_called()
+        self.groq.assert_not_called()
+
     def test_live_routing(self):
         self.post.return_value.json.return_value = {"answer": "OK"}
         for query, topic, dates in [

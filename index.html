@@ -587,6 +587,24 @@
     #mail-container,#pad-container,#study-container{padding:14px!important;}
     #mail-container input,#study-container input{min-width:0;}
   }
+  /* Mobile reading and animation fixes: keep the desktop design intact. */
+  @media(max-width:850px){
+    .welcome-icon,.welcome-mark .welcome-icon,.panda-icon{animation:none!important;transform:none!important;}
+    #study-container{min-height:0;overflow-y:auto!important;overflow-x:hidden;overscroll-behavior:contain;}
+    #study-container > *{flex-shrink:0;min-width:0;}
+    #study-container > div:first-child{flex-wrap:wrap;gap:8px;margin-bottom:4px!important;}
+    #study-container h2{font-size:22px!important;}
+    #study-tutor-form,#study-summary-form{padding:14px!important;gap:10px!important;}
+    #study-results{max-height:none!important;overflow:visible!important;padding:14px!important;}
+    #study-results-content{min-width:0;overflow-wrap:anywhere;}
+    #chat-box{overscroll-behavior-y:contain;scroll-behavior:auto!important;}
+  }
+  .md-table-wrap{max-width:100%;overflow-x:auto;margin:10px 0;}
+  .md-table-wrap table{border-collapse:collapse;width:100%;font-size:inherit;}
+  .md-table-wrap th,.md-table-wrap td{border:1px solid var(--border);padding:7px 9px;text-align:left;vertical-align:top;}
+  @media(max-width:850px){.md-table-wrap th,.md-table-wrap td{min-width:88px;overflow-wrap:break-word;word-break:normal;}}
+  .md-table-wrap th{background:var(--bg);font-weight:700;}
+  #study-results-content pre{max-width:100%;overflow-x:auto;white-space:pre;padding:10px;border:1px solid var(--border);border-radius:8px;}
   @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important;scroll-behavior:auto!important;}}
 
   </style>
@@ -759,20 +777,26 @@
   </div>
 </div>
 
-<!-- V8.6: About Modal Overlay -->
+<!-- V9: About Modal Overlay -->
 <div class="modal-overlay" id="about-modal">
   <div class="modal" style="max-width:620px">
     <h3>🐼 About Panda AI</h3>
-    <p class="modal-sub">Panda AI is a multi-user AI assistant built by Upendrasai Chaturvedula, combining real-time search, multimodal file processing, and creative AI workflows.</p>
+    <p class="modal-sub">Panda AI V9 is a multi-model, multimodal, multi-user portfolio AI assistant built by Upendrasai Chaturvedula with AI coding assistance.</p>
 
     <h3>💬 Chat</h3>
-    <p class="modal-sub">Real-time AI chat with live search grounding and IST-aware date context.</p>
+    <p class="modal-sub">Normal AI Chat and advanced Live Search with sourced answers, IST-aware context and multi-language response options.</p>
+
+    <h3>Accounts and memory</h3>
+    <p class="modal-sub">Guest sessions, registered accounts, personal chat history, optional memory and role-based usage limits.</p>
+
+    <h3>Tasks</h3>
+    <p class="modal-sub">Create and manage personal tasks and reminders.</p>
 
     <h3>✉️ Panda Mail</h3>
     <p class="modal-sub">Generates professional cold emails and formal drafts.</p>
 
     <h3>📝 Panda Pad</h3>
-    <p class="modal-sub">A lightweight notepad that autosaves locally and to the server.</p>
+    <p class="modal-sub">A lightweight notepad with guest-local and account-scoped saving.</p>
 
     <h3>🎓 Study Buddy</h3>
     <p class="modal-sub">Explains concepts, debugs code, and generates exam notes.</p>
@@ -781,15 +805,15 @@
     <p class="modal-sub">Generates speeches and essays in three lengths.</p>
 
     <h3>🗺️ Maps, 📊 Charts, 🎨 Canvas</h3>
-    <p class="modal-sub">Interactive widgets triggered automatically inside chat when the AI detects location, data, or drawing requests.</p>
+    <p class="modal-sub">Request charts and maps through the chat visual controls; use Canvas for drawing and creative work.</p>
 
     <h3>📎 File Analysis</h3>
-    <p class="modal-sub">Upload PDF, Word, Excel, PowerPoint, images, audio, or video — Panda AI reads and analyzes them using cloud AI.</p>
+    <p class="modal-sub">Upload supported PDF, Word, Excel, PowerPoint and image files for extraction and analysis.</p>
 
     <h3>🖼️ Studio</h3>
-    <p class="modal-sub">Generate AI images, stock videos, and royalty-free background music from a text prompt.</p>
+    <p class="modal-sub">AI image generation when configured, plus discovery of stock images, videos and existing audio. Discovery is distinct from original media generation.</p>
 
-    <p class="modal-sub" style="margin-top:18px; font-weight:600;">Built by Upendrasai Chaturvedula · Panda AI V8.6 Studio</p>
+    <p class="modal-sub" style="margin-top:18px; font-weight:600;">Built by Upendrasai Chaturvedula · Panda AI V9</p>
 
     <div class="modal-actions">
       <button class="btn-secondary" onclick="closeModal('about-modal')">Close</button>
@@ -1087,7 +1111,7 @@
     <p id="temporary-storage-notice" style="font-size:11px;color:var(--muted);padding:2px 12px;text-align:center">Temporary storage: accounts, chats and files may be lost on restarts or rebuilds.</p>
     <div id="file-preview"></div>
     <div class="search-options">
-      <select id="search-mode" aria-label="Search mode" onchange="document.getElementById('answer-mode').hidden=this.value!=='live';document.getElementById('mode-description').textContent=this.value==='live'?'Searches the web for this question.':'Uses chat context.'">
+      <select id="search-mode" aria-label="Search mode" onchange="document.getElementById('answer-mode').hidden=this.value!=='live';document.getElementById('mode-description').textContent=this.value==='live'?'Searches the web; answer language is a preference.':'Uses chat context.'">
         <option value="normal">Normal Search</option>
         <option value="live">Live Search</option>
       </select>
@@ -1118,6 +1142,7 @@
     <div class="account-brand-icon" aria-hidden="true">🐼</div>
     <h2 id="account-heading">Welcome to Panda AI</h2>
     <p id="account-subtitle" class="account-muted">Choose how you want to get started.</p>
+    <a id="account-direct-link" class="account-muted" hidden target="_blank" rel="noopener noreferrer">If sign-in resets on refresh, open Panda AI directly in a new tab.</a>
   </div>
   <p id="account-message" role="status" aria-live="polite"></p>
   <div id="account-entry">

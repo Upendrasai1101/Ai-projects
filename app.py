@@ -64,15 +64,23 @@ app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
                   SESSION_COOKIE_SECURE=os.getenv("PANDA_SECURE_COOKIES", "0") == "1",
                   PANDA_GUEST_LIMIT=int(os.getenv("PANDA_GUEST_LIMIT", "10")),
                   PANDA_USER_LIMIT=int(os.getenv("PANDA_USER_LIMIT", "30")),
-                  PANDA_ADMIN_LIMIT=int(os.getenv("PANDA_ADMIN_LIMIT", "100")))
+                  PANDA_ADMIN_LIMIT=int(os.getenv("PANDA_ADMIN_LIMIT", "100")),
+                  PERMANENT_SESSION_LIFETIME=timedelta(days=7),
+                  SESSION_REFRESH_EACH_REQUEST=False,
+                  PANDA_VERIFIED_CLIENT_IP=os.getenv("PANDA_VERIFIED_CLIENT_IP", "0") == "1",
+                  PANDA_GUEST_IP_QUESTION_LIMIT=50)
 if os.getenv("PANDA_PUBLIC_ORIGIN"):
     app.config["PANDA_PUBLIC_ORIGIN"] = os.environ["PANDA_PUBLIC_ORIGIN"]
 _db_target = os.getenv("PANDA_DATABASE_URL")
 # Local demo permits 8; remotely configured password-only accounts require 15.
 app.config["PANDA_PASSWORD_MIN"] = 15
 _db_path = os.getenv("PANDA_DATABASE_PATH")
+_turso_url = os.getenv("PANDA_TURSO_URL")
+_turso_token = os.getenv("PANDA_TURSO_TOKEN")
+if bool(_turso_url) != bool(_turso_token) or (_turso_url and _db_target):
+    raise RuntimeError("Configure exactly one remote database and its required credentials.")
 if app.config['PANDA_GUEST_ONLY']:
-    if _db_target or not _db_path or os.path.basename(_db_path) != 'panda_guest.sqlite3':
+    if _db_target or _turso_url or not _db_path or os.path.basename(_db_path) != 'panda_guest.sqlite3':
         raise RuntimeError('Guest-only mode requires a separate panda_guest.sqlite3 file and no remote database.')
     if not _configured_secret or not app.config['SESSION_COOKIE_SECURE']:
         raise RuntimeError('Guest-only mode requires secure session configuration.')
@@ -81,6 +89,11 @@ if app.config['PANDA_GUEST_ONLY']:
     app.config['MAX_CONTENT_LENGTH'] = 32 * 1024
     _db = Store(_db_path, guest_only=True)
     _db.prune_guest_usage(datetime.now(ZoneInfo('Asia/Kolkata')).strftime('%Y-%m-%d'))
+elif _turso_url:
+    if not _configured_secret or not app.config["SESSION_COOKIE_SECURE"]:
+        raise RuntimeError("Production database requires a strong secret and secure cookies.")
+    _db = Store(_turso_url, turso_token=_turso_token)
+    app.config["PANDA_GUEST_TASK_STORE"] = Store(os.path.join(os.path.dirname(_db_path or os.path.join(app.root_path,"data","accounts.sqlite3")), "panda_guest_tasks.sqlite3"))
 elif _db_target:
     if not _configured_secret:
         raise RuntimeError("A strong SECRET_KEY is required for the configured database.")
@@ -724,7 +737,7 @@ def health():
         "version":          "9",
         "guest_only":       False,
         "accounts":         bool(_db),
-        "storage":          "temporary SQLite" if _db and not _db.postgres else "configured storage",
+        "storage":          "Turso HTTPS" if _db and _db.turso else ("PostgreSQL" if _db and _db.postgres else ("temporary SQLite" if _db else "unconfigured")),
         "external_integrations": bool(GROQ_KEYS or OPENROUTER_API_KEY),
         "tavily_configured": bool(os.getenv("TAVILY_API_KEY1") or os.getenv("TAVILY_API_KEY")),
         "date_ist":         dc["full_date"],
@@ -840,8 +853,11 @@ def clear_mem():
         return jsonify({"error":"Could not clear your profile. Please try again."}), 500
 
 # The old shared tasks.json is deliberately not migrated: its owner is unknown.
+def _task_store():
+    return app.config.get("PANDA_GUEST_TASK_STORE",store()) if not account() else store()
+
 def _task_rows():
-    rows=store().rows('SELECT id,task,remind_at,done,created FROM user_tasks WHERE owner=? ORDER BY created,id',(actor_id(),))
+    rows=_task_store().rows('SELECT id,task,remind_at,done,created FROM user_tasks WHERE owner=? ORDER BY created,id',(actor_id(),))
     return [{**row, 'done':bool(row['done'])} for row in rows]
 
 @app.route("/tasks", methods=["GET"])
@@ -863,7 +879,7 @@ def add_task():
             dt=IST.localize(dt) if dt.tzinfo is None else dt.astimezone(IST)
             remind=dt.isoformat()
         except (ValueError,TypeError): return jsonify(error='Invalid reminder date.'),400
-    task_id=store().create_task(actor_id(),name.strip(),remind,datetime.now(IST).isoformat())
+    task_id=_task_store().create_task(actor_id(),name.strip(),remind,datetime.now(IST).isoformat())
     if task_id is None:
         return jsonify(error='Task limit reached. Remove old tasks first.'),429
     return jsonify(status='saved',task=name.strip(),id=task_id)
@@ -878,14 +894,14 @@ def due_tasks():
 def mark_done(task_id):
     if not store(): return jsonify(error='Task storage unavailable.'),503
     if task_id>=2**52: return jsonify(error='Task not found.'),404
-    count=store().write('UPDATE user_tasks SET done=1 WHERE owner=? AND id=?',(actor_id(),task_id))
+    count=_task_store().write('UPDATE user_tasks SET done=1 WHERE owner=? AND id=?',(actor_id(),task_id))
     return jsonify(status='done') if count else (jsonify(error='Task not found.'),404)
 
 @app.route("/tasks/<int:task_id>", methods=["DELETE"])
 def delete_task(task_id):
     if not store(): return jsonify(error='Task storage unavailable.'),503
     if task_id>=2**52: return jsonify(error='Task not found.'),404
-    count=store().write('DELETE FROM user_tasks WHERE owner=? AND id=?',(actor_id(),task_id))
+    count=_task_store().write('DELETE FROM user_tasks WHERE owner=? AND id=?',(actor_id(),task_id))
     return jsonify(status='deleted') if count else (jsonify(error='Task not found.'),404)
 
 @app.route("/profile", methods=["GET", "POST"])
@@ -2127,7 +2143,22 @@ def calendar_request(query, today):
     return word, day, (match[4] or "").rstrip("?. ")
 
 
-def live_search(query, answer_mode, session_id, visual=None):
+LIVE_LANGUAGES = {
+    "en": "English", "te": "Telugu", "hi": "Hindi", "ta": "Tamil",
+    "es": "Spanish", "fr": "French", "de": "German", "ja": "Japanese",
+    "zh": "Chinese", "ar": "Arabic",
+}
+
+
+def live_language_payload(payload, language):
+    """Request a preferred language from Tavily only; keep evidence queries original."""
+    if language not in LIVE_LANGUAGES or language == "en":
+        return payload
+    return dict(payload, language=language,
+                query=payload["query"] + "\nAnswer the question in " + LIVE_LANGUAGES[language] + ".")
+
+
+def live_search(query, answer_mode, session_id, visual=None, language="en"):
     if answer_mode not in ("basic", "advanced"):
         return jsonify(error="Invalid Live Search answer mode."), 400
     # Accept older clients, but always use Advanced for Live Search.
@@ -2184,7 +2215,7 @@ def live_search(query, answer_mode, session_id, visual=None):
     keys = tavily_candidates()
     if not keys:
         return jsonify(error="Live Search is not configured or unavailable."), 503
-    data, error, key = tavily_request(payload, keys[0], keys[1:])
+    data, error, key = tavily_request(live_language_payload(payload, language), keys[0], keys[1:])
     if error:
         return error
     sources = live_sources(data, now, window, event)
@@ -2216,7 +2247,7 @@ def live_search(query, answer_mode, session_id, visual=None):
             alternative = dict(query=query, topic="general", search_depth="advanced",
                                include_answer="advanced", include_published_date=True)
             if alternative != payload:
-                data, retry_error, _ = tavily_request(alternative, key)
+                data, retry_error, _ = tavily_request(live_language_payload(alternative, language), key)
                 if retry_error:
                     return retry_error
                 sources = [item for item in live_sources(data, now, window, event)
@@ -2329,7 +2360,10 @@ def chat():
             return jsonify(reply="Using the values you provided.", sources=[], searched=False,
                            session_id=session_id, widget_type=visual, widget_data=supplied)
         if mode == "live":
-            return live_search(user_message, body.get("answer_mode", "advanced"), session_id, visual)
+            language = body.get("language", "en")
+            if not isinstance(language, str) or language not in LIVE_LANGUAGES:
+                return jsonify(error="Invalid response language."), 400
+            return live_search(user_message, body.get("answer_mode", "advanced"), session_id, visual, language)
         if mode != "normal":
             return jsonify(error="Invalid search mode."), 400
         history_key = _conversation_key(session_id)

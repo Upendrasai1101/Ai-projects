@@ -1,5 +1,5 @@
 """B6 storage and account API. SQLite for local verification; PostgreSQL via DB-API."""
-import hashlib, hmac, json, os, re, secrets, sqlite3, time, uuid
+import hashlib, hmac, ipaddress, json, os, re, secrets, sqlite3, time, uuid
 from contextlib import contextmanager
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -29,11 +29,22 @@ class _QuotaExceeded(Exception):
     def __init__(self, index): self.index=index
 
 class Store:
-    def __init__(self, target, postgres=False, guest_only=False):
+    def __init__(self, target, postgres=False, guest_only=False, turso_token=None):
         self.target, self.postgres = target, postgres
+        self.turso = turso_token is not None
+        self._turso_token = turso_token
+        if self.turso and (postgres or guest_only or not turso_token):
+            raise RuntimeError("Invalid remote database configuration.")
         self.guest_only = guest_only
         if guest_only and postgres:
             raise RuntimeError('Guest-only storage requires dedicated SQLite.')
+        if self.turso:
+            # Schema is static and idempotent; do not hold a stream transaction across startup DDL.
+            with self.connect(read_only=True) as c:
+                c.initialize_schema(SCHEMA + (
+                    "CREATE TABLE IF NOT EXISTS pad_notes (account_id TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE, notes TEXT NOT NULL)",
+                ))
+            return
         with self.connect() as c:
             if guest_only:
                 # Never open an existing account database for guest-mode writes.
@@ -52,7 +63,21 @@ class Store:
         return self.write('DELETE FROM usage WHERE day < ?', (today,))
 
     @contextmanager
-    def connect(self):
+    def connect(self, read_only=False):
+        if self.turso:
+            from turso_store import Connection
+            c = Connection(self.target, self._turso_token)
+            try:
+                if not read_only: c.begin()
+                yield c
+                c.commit()
+            except BaseException:
+                try: c.rollback()
+                except Exception: pass
+                raise
+            finally:
+                c.close()
+            return
         if self.postgres:
             import psycopg
             from psycopg.rows import dict_row
@@ -74,12 +99,12 @@ class Store:
         return c.execute(sql.replace('?', '%s') if self.postgres else sql, args)
 
     def one(self, sql, args=()):
-        with self.connect() as c:
+        with self.connect(read_only=True) as c:
             row = self.run(c, sql, args).fetchone()
             return dict(row) if row else None
 
     def rows(self, sql, args=()):
-        with self.connect() as c:
+        with self.connect(read_only=True) as c:
             return [dict(row) for row in self.run(c, sql, args).fetchall()]
 
     def write(self, sql, args=()):
@@ -164,6 +189,23 @@ def digest(value): return hashlib.sha256(value.encode()).hexdigest()
 def guest_limit(): return max(1,int(current_app.config.get('PANDA_GUEST_LIMIT',10)))
 def user_limit(): return max(1,int(current_app.config.get('PANDA_USER_LIMIT',30)))
 def admin_limit(): return max(1,int(current_app.config.get('PANDA_ADMIN_LIMIT',100)))
+def verified_ip_question_owner(today):
+    """Opt-in only after the deployment verifies WSGI peer IP is the real client."""
+    if not current_app.config.get("PANDA_VERIFIED_CLIENT_IP"):
+        return None
+    try:
+        ip = ipaddress.ip_address(request.remote_addr or "")
+        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+            ip = ip.ipv4_mapped
+    except ValueError:
+        return None
+    key = current_app.secret_key
+    if isinstance(key, str):
+        key = key.encode()
+    tag = hmac.new(key, (today + ":" + ip.compressed).encode(), hashlib.sha256).hexdigest()
+    return "guest-ip-questions:" + tag
+
+
 def current_question_limit():
     if not account(): return guest_limit()
     return admin_limit() if account().get('role')=='admin' else user_limit()
@@ -217,6 +259,7 @@ def init_accounts(app, db=None):
                 g.panda_account=store().one("SELECT a.id,a.username,a.memory_enabled,COALESCE(r.role,'user') AS role FROM account_sessions s JOIN accounts a ON a.id=s.account_id LEFT JOIN account_access r ON r.account_id=a.id WHERE s.token_hash=? AND s.expires>? AND COALESCE(r.enabled,1)=1",(digest(token),int(time.time())))
                 if not account():
                     session.pop('account_token',None)
+                    session.permanent=False
                     if request.path in ('/chat','/upload') and request.method=='POST':
                         return error('Your session expired. Please sign in again.',401)
             primary=request.path in ('/chat','/upload') and request.method=='POST'
@@ -230,9 +273,12 @@ def init_accounts(app, db=None):
                 if not account():
                     ip_owner='guest-resource:'+digest(request.remote_addr or 'unknown')
                     entries.insert(0,(ip_owner,day(),max(1,int(current_app.config.get('PANDA_GUEST_IP_LIMIT',100)))))
+                    question_owner = verified_ip_question_owner(day()) if primary else None
+                    if question_owner:
+                        entries.insert(0,(question_owner,day(),max(1,int(current_app.config.get('PANDA_GUEST_IP_QUESTION_LIMIT',50)))))
                 denied=store().consume_many(entries)
                 if denied is not None:
-                    if not account() and denied==0:
+                    if not account() and denied < len(entries)-1:
                         return error('Guest request limit reached. Try again tomorrow.',429)
                     return error('Daily question limit reached. Try again tomorrow.' if primary else 'Daily auxiliary feature limit reached. Try again tomorrow.',429)
         except Exception:
@@ -275,6 +321,7 @@ def sign_in(uid):
     token=secrets.token_urlsafe(32)
     store().write('INSERT INTO account_sessions(token_hash,account_id,expires) VALUES(?,?,?)',(digest(token),uid,int(time.time())+7*86400))
     session['account_token']=token
+    session.permanent=True
 
 @bp.errorhandler(Exception)
 def account_error(exc):
@@ -284,13 +331,20 @@ def account_error(exc):
 def available():
     if not store(): return error('Account database is not configured.',503)
 
+@bp.after_request
+def private_account_response(response):
+    response.headers["Cache-Control"] = "no-store, private"
+    return response
+
+
 @bp.get('/account/status')
 def status():
     owner='user:'+account()['id'] if account() else 'guest:'+guest_id()
     row=store().one('SELECT count FROM usage WHERE owner=? AND day=?',(owner,day()))
     if current_app.config.get('PANDA_GUEST_ONLY'):
         return jsonify(user=None, guest_only=True, used=row['count'] if row else 0, limit=guest_limit(), guest_limit=guest_limit())
-    return jsonify(user=account(),used=row['count'] if row else 0,limit=current_question_limit(),guest_limit=guest_limit(),user_limit=user_limit(),admin_limit=admin_limit(),password_min=password_minimum())
+    return jsonify(user=account(),used=row['count'] if row else 0,limit=current_question_limit(),guest_limit=guest_limit(),user_limit=user_limit(),admin_limit=admin_limit(),password_min=password_minimum(),
+                   persistent_accounts=bool(store().turso or store().postgres))
 
 @bp.post('/account/register')
 def register():
@@ -317,6 +371,7 @@ def login():
 @bp.post('/account/logout')
 def logout():
     token=session.pop('account_token',None)
+    session.permanent=False
     if isinstance(token,str): store().write('DELETE FROM account_sessions WHERE token_hash=?',(digest(token),))
     return jsonify(ok=True)
 

@@ -32,6 +32,39 @@ class B6Accounts(unittest.TestCase):
         with self.a.session_transaction() as s: s['account_token']=token
         self.assertIsNone(self.a.get('/account/status').json['user'])
         self.assertIsNotNone(self.b.get('/account/status').json['user'])
+    def test_refresh_cookie_and_private_status(self):
+        response=self.register(self.a,'refreshuser')
+        self.assertEqual(response.status_code,201)
+        self.assertIn('Expires=',response.headers['Set-Cookie'])
+        self.assertIn('HttpOnly',response.headers['Set-Cookie'])
+        for _ in range(3):
+            r=self.a.get('/account/status')
+            self.assertEqual(r.json['user']['username'],'refreshuser')
+            self.assertIn('no-store',r.headers['Cache-Control'])
+            self.assertFalse(r.json['persistent_accounts'])
+        self.a.post('/account/logout',json={})
+        self.assertIsNone(self.a.get('/account/status').json['user'])
+
+    def test_verified_shared_ip_question_cap(self):
+        with patch.dict(main.app.config,{'PANDA_VERIFIED_CLIENT_IP':True,
+                                        'PANDA_GUEST_LIMIT':10,
+                                        'PANDA_GUEST_IP_QUESTION_LIMIT':50}):
+            with patch.object(main,'live_search',side_effect=lambda *a:jsonify(reply='synthetic answer',session_id='synthetic')):
+                for i in range(5):
+                    client=main.app.test_client()
+                    for j in range(10):
+                        r=client.post('/chat',json={'message':'example','search_mode':'live'},
+                            environ_overrides={'REMOTE_ADDR':'192.0.2.10'},
+                            headers={'X-Forwarded-For':f'198.51.100.{j+1}'})
+                        self.assertEqual(r.status_code,200)
+                new=main.app.test_client()
+                r=new.post('/chat',json={'message':'example','search_mode':'live'},
+                    environ_overrides={'REMOTE_ADDR':'192.0.2.10'})
+                self.assertEqual(r.status_code,429)
+                self.assertEqual(new.get('/account/status').json['used'],0)
+                self.assertEqual(new.post('/chat',json={'message':'example','search_mode':'live'},
+                    environ_overrides={'REMOTE_ADDR':'192.0.2.11'}).status_code,200)
+
     def test_quota_guest_and_account(self):
         self.assertEqual(self.chat(self.a).status_code,200)
         self.assertEqual(self.chat(self.a).status_code,200)
